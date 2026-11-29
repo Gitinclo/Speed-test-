@@ -1,0 +1,653 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.domain.math.SpeedMath
+import com.example.domain.model.SpeedTestRecord
+import com.example.domain.model.SpeedUnit
+import com.example.ui.theme.CardElevated
+import com.example.ui.theme.CardSubtle
+import com.example.ui.theme.CyanDeep
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.GraphiteBorder
+import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SignalCoral
+import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.SurfaceBase
+import com.example.ui.viewmodel.HistoryFilter
+import com.example.ui.viewmodel.HistoryUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HistoryScreen(
+    uiState: HistoryUiState,
+    onSelectFilter: (HistoryFilter) -> Unit,
+    onDeleteRecord: (Long) -> Unit,
+    onClearAll: () -> Unit,
+    onNavigateToTest: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var selectedRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
+    var showClearDialog by remember { mutableStateOf(false) }
+
+    val unitStr = if (uiState.speedUnit == SpeedUnit.MBPS) {
+        stringResource(R.string.unit_mbps)
+    } else {
+        stringResource(R.string.unit_mb_per_sec)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+    ) {
+        val isWide = maxWidth >= 800.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (isWide) 24.dp else 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.history_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = InkPrimary
+                )
+                if (uiState.records.isNotEmpty()) {
+                    IconButton(
+                        onClick = { showClearDialog = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("clear_history_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = stringResource(R.string.cd_clear_all_records),
+                            tint = SlateMuted
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            FilterChipBar(
+                selectedFilter = uiState.selectedFilter,
+                onSelectFilter = onSelectFilter
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (uiState.records.isNotEmpty()) {
+                SummaryAveragesStrip(uiState = uiState, unitStr = unitStr)
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            if (uiState.records.isEmpty()) {
+                HistoryEmptyState(
+                    onGoToTest = onNavigateToTest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            } else if (isWide) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        modifier = Modifier.weight(1.2f)
+                    ) {
+                        items(uiState.records, key = { it.id }) { record ->
+                            HistoryRecordCard(
+                                record = record,
+                                speedUnit = uiState.speedUnit,
+                                unitStr = unitStr,
+                                onClick = { selectedRecord = record }
+                            )
+                        }
+                    }
+
+                    val activeDetail = selectedRecord ?: uiState.records.firstOrNull()
+                    if (activeDetail != null) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(CardElevated)
+                                .border(1.dp, GraphiteBorder, RoundedCornerShape(18.dp))
+                                .padding(18.dp)
+                        ) {
+                            RecordDetailContent(
+                                record = activeDetail,
+                                speedUnit = uiState.speedUnit,
+                                unitStr = unitStr,
+                                onDelete = {
+                                    onDeleteRecord(activeDetail.id)
+                                    selectedRecord = null
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    items(uiState.records, key = { it.id }) { record ->
+                        HistoryRecordCard(
+                            record = record,
+                            speedUnit = uiState.speedUnit,
+                            unitStr = unitStr,
+                            onClick = { selectedRecord = record }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val sheetRecord = selectedRecord
+    if (sheetRecord != null) {
+        ModalBottomSheet(
+            onDismissRequest = { selectedRecord = null },
+            containerColor = SurfaceBase,
+            contentColor = InkPrimary
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                RecordDetailContent(
+                    record = sheetRecord,
+                    speedUnit = uiState.speedUnit,
+                    unitStr = unitStr,
+                    onDelete = {
+                        onDeleteRecord(sheetRecord.id)
+                        selectedRecord = null
+                    }
+                )
+            }
+        }
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            containerColor = SurfaceBase,
+            titleContentColor = InkPrimary,
+            textContentColor = SlateMuted,
+            title = { Text(stringResource(R.string.dialog_clear_history_title)) },
+            text = { Text(stringResource(R.string.dialog_clear_history_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDialog = false
+                        onClearAll()
+                    },
+                    modifier = Modifier.testTag("confirm_clear_history_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_clear_history),
+                        color = SignalCoral
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text(text = stringResource(R.string.action_cancel), color = SlateMuted)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FilterChipBar(
+    selectedFilter: HistoryFilter,
+    onSelectFilter: (HistoryFilter) -> Unit
+) {
+    val items = listOf(
+        HistoryFilter.ALL to stringResource(R.string.history_filter_all),
+        HistoryFilter.WIFI to stringResource(R.string.history_filter_wifi),
+        HistoryFilter.CELLULAR to stringResource(R.string.history_filter_cellular),
+        HistoryFilter.BACKGROUND to stringResource(R.string.history_filter_auto)
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+    ) {
+        items.forEach { (filter, label) ->
+            val selected = selectedFilter == filter
+            FilterChip(
+                selected = selected,
+                onClick = { onSelectFilter(filter) },
+                label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = CardElevated,
+                    labelColor = SlateMuted,
+                    selectedContainerColor = CardSubtle,
+                    selectedLabelColor = ElectricCyan
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    borderColor = GraphiteBorder,
+                    selectedBorderColor = ElectricCyan.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier.testTag("history_filter_${filter.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryAveragesStrip(
+    uiState: HistoryUiState,
+    unitStr: String
+) {
+    val downAvg = String.format(
+        Locale.US,
+        "%.1f",
+        SpeedMath.convertMbpsForUnit(uiState.summary.avgDownloadMbps, uiState.speedUnit)
+    )
+    val upAvg = String.format(
+        Locale.US,
+        "%.1f",
+        SpeedMath.convertMbpsForUnit(uiState.summary.avgUploadMbps, uiState.speedUnit)
+    )
+    val pingAvg = String.format(Locale.US, "%.1f", uiState.summary.avgPingMs)
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(CardElevated)
+            .border(1.dp, GraphiteBorder, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        SummaryItem(
+            label = stringResource(R.string.history_avg_down),
+            value = "$downAvg $unitStr",
+            color = ElectricCyan,
+            modifier = Modifier.weight(1f)
+        )
+        SummaryItem(
+            label = stringResource(R.string.history_avg_up),
+            value = "$upAvg $unitStr",
+            color = SignalEmerald,
+            modifier = Modifier.weight(1f)
+        )
+        SummaryItem(
+            label = stringResource(R.string.history_avg_ping),
+            value = "$pingAvg ms",
+            color = InkPrimary,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun SummaryItem(
+    label: String,
+    value: String,
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMuted
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun HistoryRecordCard(
+    record: SpeedTestRecord,
+    speedUnit: SpeedUnit,
+    unitStr: String,
+    onClick: () -> Unit
+) {
+    val down = String.format(
+        Locale.US,
+        "%.1f",
+        SpeedMath.convertMbpsForUnit(record.downloadMbps, speedUnit)
+    )
+    val up = String.format(
+        Locale.US,
+        "%.1f",
+        SpeedMath.convertMbpsForUnit(record.uploadMbps, speedUnit)
+    )
+    val ping = String.format(Locale.US, "%.1f", record.pingMs)
+    val dateStr = remember(record.timestampMillis) {
+        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(record.timestampMillis))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(CardElevated)
+            .border(1.dp, GraphiteBorder, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp)
+            .testTag("history_card_${record.id}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Text(
+                    text = record.wifiSsid ?: record.networkType,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (record.isBackgroundCheck) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CardSubtle)
+                            .border(1.dp, ElectricCyan.copy(alpha = 0.4f), RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.history_badge_auto),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricCyan
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = dateStr,
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateMuted
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = buildString {
+                append(record.ispName)
+                record.edgeColo?.let { append(" • $it") }
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = SlateMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowDownward,
+                    contentDescription = stringResource(R.string.metric_download),
+                    tint = ElectricCyan,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "$down $unitStr",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = InkPrimary
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowUpward,
+                    contentDescription = stringResource(R.string.metric_upload),
+                    tint = SignalEmerald,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "$up $unitStr",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = InkPrimary
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Speed,
+                    contentDescription = stringResource(R.string.metric_ping),
+                    tint = SlateMuted,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "$ping ms",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = SlateMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordDetailContent(
+    record: SpeedTestRecord,
+    speedUnit: SpeedUnit,
+    unitStr: String,
+    onDelete: () -> Unit
+) {
+    val down = String.format(
+        Locale.US,
+        "%.2f",
+        SpeedMath.convertMbpsForUnit(record.downloadMbps, speedUnit)
+    )
+    val up = String.format(
+        Locale.US,
+        "%.2f",
+        SpeedMath.convertMbpsForUnit(record.uploadMbps, speedUnit)
+    )
+    val ping = String.format(Locale.US, "%.1f", record.pingMs)
+    val jitter = String.format(Locale.US, "%.1f", record.jitterMs)
+    val mbUsed = String.format(Locale.US, "%.1f", record.bytesTransferred / 1_000_000.0)
+    val dateFormatted = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        .format(Date(record.timestampMillis))
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = record.wifiSsid ?: record.networkType,
+                style = MaterialTheme.typography.titleLarge,
+                color = InkPrimary
+            )
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("delete_record_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = stringResource(R.string.cd_delete_record),
+                    tint = SignalCoral
+                )
+            }
+        }
+        DetailRow("Timestamp", dateFormatted)
+        DetailRow("Download", "$down $unitStr")
+        DetailRow("Upload", "$up $unitStr")
+        DetailRow("Ping / Jitter", "$ping ms • ±$jitter ms")
+        DetailRow("ISP", record.ispName)
+        DetailRow("Server", record.serverHost)
+        record.edgeColo?.let { DetailRow("Edge Node", it) }
+        DetailRow("Streams / Window", "${record.parallelStreams} HTTP/2 • ${record.durationSeconds}s")
+        DetailRow("Data Consumed", "$mbUsed MB")
+        DetailRow("Trigger", if (record.isBackgroundCheck) "24/7 Scheduled Monitor" else "Manual Run")
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = SlateMuted)
+        Text(text = value, style = MaterialTheme.typography.labelLarge, color = InkPrimary)
+    }
+}
+
+@Composable
+private fun HistoryEmptyState(
+    onGoToTest: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier.padding(24.dp)
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.img_empty_telemetry_1795936192295),
+            contentDescription = stringResource(R.string.cd_empty_telemetry_art),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth(0.85f)
+                .height(150.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .border(1.dp, GraphiteBorder, RoundedCornerShape(18.dp))
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        Text(
+            text = stringResource(R.string.history_empty_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = InkPrimary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.history_empty_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = SlateMuted,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        Button(
+            onClick = onGoToTest,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ElectricCyan,
+                contentColor = CyanDeep
+            ),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("empty_history_run_test_button")
+        ) {
+            Text(text = stringResource(R.string.action_go_to_test))
+        }
+    }
+}

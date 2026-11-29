@@ -1,0 +1,25 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SpeedTestDao {
+    @Query("SELECT * FROM speed_test_records ORDER BY timestampMillis DESC")
+    fun observeAll(): Flow<List<SpeedTestRecordEntity>>
+
+    @Query("SELECT * FROM speed_test_records ORDER BY timestampMillis DESC LIMIT 1")
+    fun observeLatest(): Flow<SpeedTestRecordEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(record: SpeedTestRecordEntity): Long
+
+    @Query("DELETE FROM speed_test_records WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM speed_test_records")
+    suspend fun clearAll()
+}

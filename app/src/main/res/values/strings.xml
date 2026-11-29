@@ -1,0 +1,135 @@
+<resources>
+    <string name="app_name">PulseNet</string>
+
+    <!-- Navigation -->
+    <string name="nav_test">Test</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Header & Units -->
+    <string name="unit_mbps">Mbps</string>
+    <string name="unit_mb_per_sec">MB/s</string>
+    <string name="cd_toggle_speed_unit">Toggle speed display unit between Mbps and MB/s</string>
+
+    <!-- Network Context -->
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_cellular">Cellular</string>
+    <string name="network_ethernet">Ethernet</string>
+    <string name="network_vpn_suffix">VPN</string>
+    <string name="network_offline">Offline</string>
+    <string name="network_unknown">Unknown</string>
+    <string name="network_metered_tag">Metered</string>
+    <string name="network_wifi_hidden">Wi-Fi (Name hidden)</string>
+    <string name="action_reveal_wifi">Reveal Wi-Fi Name</string>
+    <string name="label_isp_prefix">ISP</string>
+    <string name="label_edge_prefix">Edge</string>
+    <string name="label_server_prefix">Server</string>
+    <string name="isp_detecting">Detecting edge node…</string>
+    <string name="isp_unknown">Public Network</string>
+
+    <!-- Phases & Gauge -->
+    <string name="phase_ready">READY</string>
+    <string name="phase_resolving">LOCATING EDGE</string>
+    <string name="phase_ping">PING &amp; JITTER</string>
+    <string name="phase_download">DOWNLOAD</string>
+    <string name="phase_upload">UPLOAD</string>
+    <string name="phase_complete">COMPLETE</string>
+    <string name="phase_aborted">INTERRUPTED</string>
+    <string name="phase_warmup_tag">TCP Warm-up</string>
+    <string name="phase_steady_tag">Steady-State</string>
+    <string name="cd_speedometer_gauge">Speedometer telemetry gauge</string>
+
+    <!-- Metric Labels -->
+    <string name="metric_ping">PING</string>
+    <string name="metric_jitter">JITTER</string>
+    <string name="metric_download">DOWNLOAD</string>
+    <string name="metric_upload">UPLOAD</string>
+    <string name="unit_ms">ms</string>
+    <string name="placeholder_dash">—</string>
+    <string name="label_jitter_fmt">±%1$s ms</string>
+    <string name="label_streams_summary">%1$d streams • %2$ds window</string>
+    <string name="label_data_used_fmt">%1$s MB used</string>
+
+    <!-- Actions & Alerts -->
+    <string name="action_start_test">Start Speed Test</string>
+    <string name="action_run_again">Run Again</string>
+    <string name="action_abort_test">Abort Test</string>
+    <string name="action_retry_network">Retry on Current Network</string>
+
+    <!-- Metered Data Warning -->
+    <string name="warning_metered_title">Metered Cellular Connection</string>
+    <string name="warning_metered_body">You are on a metered mobile network. A %1$d-second multi-stream test on fast 5G can consume 200–500+ MB of cellular data.</string>
+    <string name="action_continue_anyway">Run Test Anyway</string>
+    <string name="action_cancel">Cancel</string>
+
+    <!-- Network Switch & Error Copy -->
+    <string name="error_offline_title">No Internet Connection</string>
+    <string name="error_offline_body">Connect to Wi-Fi or cellular data to run a speed test.</string>
+    <string name="error_network_switched_title">Network Switched Mid-Test</string>
+    <string name="error_network_switched_body">Test aborted because your device switched between Wi-Fi and cellular mid-run to prevent mixed-interface results.</string>
+    <string name="error_connection_lost_title">Connection Dropped</string>
+    <string name="error_connection_lost_body">Your network connection dropped during the benchmark. Check signal stability and retry.</string>
+    <string name="error_server_unreachable_title">Speed Server Unreachable</string>
+    <string name="error_wifi_permission_denied">Location permission is required by Android to display the active Wi-Fi SSID name. You can still run full speed tests without it.</string>
+
+    <!-- History Screen -->
+    <string name="history_title">Test History</string>
+    <string name="history_filter_all">All</string>
+    <string name="history_filter_wifi">Wi-Fi</string>
+    <string name="history_filter_cellular">Cellular</string>
+    <string name="history_filter_auto">24/7 Auto</string>
+    <string name="history_badge_auto">24/7 Auto</string>
+    <string name="history_avg_down">Avg Down</string>
+    <string name="history_avg_up">Avg Up</string>
+    <string name="history_avg_ping">Avg Ping</string>
+    <string name="history_empty_title">No speed tests recorded yet</string>
+    <string name="history_empty_body">Run your first benchmark or enable 24/7 scheduled Wi-Fi checks to track throughput and latency trends over time.</string>
+    <string name="action_go_to_test">Run First Test</string>
+    <string name="action_clear_history">Clear All</string>
+    <string name="dialog_clear_history_title">Clear All Test History?</string>
+    <string name="dialog_clear_history_body">This permanently removes all saved manual and 24/7 background speed test records from this device.</string>
+    <string name="action_delete">Delete</string>
+    <string name="cd_delete_record">Delete test record</string>
+    <string name="cd_clear_all_records">Clear all test history</string>
+    <string name="cd_empty_telemetry_art">Telemetry oscilloscope radar graphic</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Telemetry Settings</string>
+    <string name="settings_section_backend">Speed Test Server Backend</string>
+    <string name="backend_cloudflare">Cloudflare Global Edge</string>
+    <string name="backend_cloudflare_desc">Anycast global edge nodes with zero-permission ISP &amp; PoP lookup.</string>
+    <string name="backend_custom">Custom Server URL</string>
+    <string name="backend_custom_desc">Self-hosted HTTP/2 node exposing /ping, /download, and /upload.</string>
+    <string name="label_custom_url">Custom Base URL</string>
+    <string name="hint_custom_url">https://speed.example.com</string>
+    <string name="error_invalid_url">Enter a valid http:// or https:// server URL.</string>
+    <string name="action_verify_endpoints">Verify Endpoints</string>
+    <string name="action_verifying">Verifying…</string>
+
+    <string name="settings_section_engine">Benchmark Engine</string>
+    <string name="label_parallel_streams">Parallel HTTP Streams: %1$d</string>
+    <string name="desc_parallel_streams">Uses 4–8 concurrent connections to saturate 5G and gigabit fiber links.</string>
+    <string name="label_test_duration">Phase Duration: %1$ds</string>
+    <string name="desc_test_duration">Runs 10–15s per phase while trimming the initial 1.5s TCP slow-start ramp.</string>
+    <string name="label_default_unit">Display Throughput Unit</string>
+
+    <string name="settings_section_monitor">24/7 Background Monitor</string>
+    <string name="desc_background_monitor">Scheduled background checks run compact probes via WorkManager to track long-term link stability.</string>
+    <string name="label_schedule_interval">Check Interval</string>
+    <string name="interval_off">Off</string>
+    <string name="interval_1h">1h</string>
+    <string name="interval_4h">4h</string>
+    <string name="interval_12h">12h</string>
+    <string name="interval_24h">24h</string>
+    <string name="label_wifi_safeguard">Wi-Fi Only Safeguard</string>
+    <string name="desc_wifi_safeguard">Requires an unmetered network before running background checks to protect cellular data caps.</string>
+    <string name="label_slow_alerts">Low-Speed Alerts</string>
+    <string name="desc_slow_alerts">Notify when a scheduled check drops below %1$d Mbps.</string>
+    <string name="label_last_bg_run">Last Scheduled Check</string>
+
+    <!-- Background Notification -->
+    <string name="notif_channel_name">24/7 Network Monitor Alerts</string>
+    <string name="notif_channel_desc">Alerts when scheduled background Wi-Fi speed checks detect degraded throughput.</string>
+    <string name="notif_slow_title">PulseNet: Slow Wi-Fi Detected</string>
+    <string name="notif_slow_body">Scheduled check measured %1$s Mbps down / %2$s Mbps up (Ping %3$s ms).</string>
+</resources>

@@ -1,0 +1,402 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.HistoryRepository
+import com.example.data.local.SettingsRepository
+import com.example.data.network.BackendEndpoints
+import com.example.data.network.ConnectivityMonitor
+import com.example.data.network.NetworkSwitchSignal
+import com.example.data.network.SpeedTestEngine
+import com.example.domain.model.EdgeMetadata
+import com.example.domain.model.NetworkEnvironment
+import com.example.domain.model.NetworkTransport
+import com.example.domain.model.SpeedTestRecord
+import com.example.domain.model.SpeedTestUiState
+import com.example.domain.model.UserSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+
+class SpeedTestViewModel(
+    private val engine: SpeedTestEngine,
+    private val connectivityMonitor: ConnectivityMonitor,
+    private val historyRepository: HistoryRepository,
+    private val settingsRepository: SettingsRepository,
+    private val isForegroundRunningFlag: AtomicBoolean
+) : ViewModel() {
+
+    val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = UserSettings()
+    )
+
+    val recentRecords: StateFlow<List<SpeedTestRecord>> = historyRepository.observeAllRecords()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    private val _uiState = MutableStateFlow<SpeedTestUiState>(
+        SpeedTestUiState.Idle(
+            networkEnv = connectivityMonitor.snapshot(),
+            edgeMetadata = EdgeMetadata()
+        )
+    )
+    val uiState: StateFlow<SpeedTestUiState> = _uiState.asStateFlow()
+
+    private val _showMeteredWarning = MutableStateFlow(false)
+    val showMeteredWarning: StateFlow<Boolean> = _showMeteredWarning.asStateFlow()
+
+    private var activeTestJob: Job? = null
+    private var lastMetadataTransport: NetworkTransport? = null
+    private var lastMetadataHandle: Long = -2L
+
+    init {
+        viewModelScope.launch {
+            connectivityMonitor.observeEnvironment()
+                .distinctUntilChanged()
+                .collectLatest { env ->
+                    val current = _uiState.value
+                    if (!current.isRunning) {
+                        val updatedMeta = if (env.isConnected &&
+                            (env.transport != lastMetadataTransport || env.networkHandle != lastMetadataHandle)
+                        ) {
+                            lastMetadataTransport = env.transport
+                            lastMetadataHandle = env.networkHandle
+                            engine.fetchEdgeMetadata(settingsRepository.getCurrentSettings())
+                        } else if (!env.isConnected) {
+                            EdgeMetadata(ispName = "Offline")
+                        } else {
+                            current.edgeMetadata
+                        }
+                        _uiState.value = when (current) {
+                            is SpeedTestUiState.Idle -> current.copy(
+                                networkEnv = env,
+                                edgeMetadata = updatedMeta
+                            )
+                            is SpeedTestUiState.Completed -> current.copy(
+                                networkEnv = env,
+                                edgeMetadata = updatedMeta
+                            )
+                            is SpeedTestUiState.InterruptedOrError -> current.copy(
+                                networkEnv = env,
+                                edgeMetadata = updatedMeta
+                            )
+                            else -> current
+                        }
+                    }
+                }
+        }
+    }
+
+    fun toggleUnit() {
+        viewModelScope.launch {
+            settingsRepository.toggleSpeedUnit()
+        }
+    }
+
+    fun refreshNetworkContext() {
+        viewModelScope.launch {
+            val env = connectivityMonitor.snapshot()
+            val meta = if (env.isConnected) {
+                engine.fetchEdgeMetadata(settingsRepository.getCurrentSettings())
+            } else {
+                EdgeMetadata(ispName = "Offline")
+            }
+            val current = _uiState.value
+            if (!current.isRunning) {
+                _uiState.value = when (current) {
+                    is SpeedTestUiState.Idle -> current.copy(networkEnv = env, edgeMetadata = meta)
+                    is SpeedTestUiState.Completed -> current.copy(networkEnv = env, edgeMetadata = meta)
+                    is SpeedTestUiState.InterruptedOrError -> current.copy(networkEnv = env, edgeMetadata = meta)
+                    else -> current
+                }
+            }
+        }
+    }
+
+    fun onStartClicked() {
+        if (_uiState.value.isRunning) return
+        val env = connectivityMonitor.snapshot()
+        if (!env.isConnected) {
+            _uiState.value = SpeedTestUiState.InterruptedOrError(
+                networkEnv = env,
+                edgeMetadata = EdgeMetadata(ispName = "Offline"),
+                title = "No Internet Connection",
+                message = "Connect to Wi-Fi or cellular data to run a speed test.",
+                isNetworkSwitch = false
+            )
+            return
+        }
+        if (env.isMetered) {
+            _showMeteredWarning.value = true
+            return
+        }
+        launchBenchmark(env)
+    }
+
+    fun dismissMeteredWarning() {
+        _showMeteredWarning.value = false
+    }
+
+    fun confirmMeteredStart() {
+        _showMeteredWarning.value = false
+        val env = connectivityMonitor.snapshot()
+        if (!env.isConnected) {
+            _uiState.value = SpeedTestUiState.InterruptedOrError(
+                networkEnv = env,
+                edgeMetadata = EdgeMetadata(ispName = "Offline"),
+                title = "No Internet Connection",
+                message = "Connect to Wi-Fi or cellular data to run a speed test.",
+                isNetworkSwitch = false
+            )
+            return
+        }
+        launchBenchmark(env)
+    }
+
+    fun abortTest() {
+        activeTestJob?.cancel()
+        activeTestJob = null
+        isForegroundRunningFlag.set(false)
+        val env = connectivityMonitor.snapshot()
+        val meta = _uiState.value.edgeMetadata
+        _uiState.value = SpeedTestUiState.Idle(
+            networkEnv = env,
+            edgeMetadata = meta,
+            lastRecord = recentRecords.value.firstOrNull()
+        )
+    }
+
+    private fun launchBenchmark(initialEnv: NetworkEnvironment) {
+        activeTestJob?.cancel()
+        activeTestJob = viewModelScope.launch {
+            isForegroundRunningFlag.set(true)
+            var switchFault: NetworkSwitchSignal? = null
+            var runnerJob: Job? = null
+
+            val switchWatcher = launch {
+                val signal = connectivityMonitor
+                    .observeMidTestSwitch(initialEnv.transport, initialEnv.networkHandle)
+                    .first()
+                switchFault = signal
+                runnerJob?.cancel()
+            }
+
+            try {
+                runnerJob = launch {
+                    val activeSettings = settingsRepository.getCurrentSettings()
+                    val endpoints = BackendEndpoints.resolve(activeSettings)
+                    _uiState.value = SpeedTestUiState.ResolvingEdge(
+                        networkEnv = initialEnv,
+                        edgeMetadata = _uiState.value.edgeMetadata
+                    )
+                    val meta = engine.fetchEdgeMetadata(activeSettings)
+
+                    // Phase 1: Ping & Jitter (8 probes, slowest outlier trimmed)
+                    _uiState.value = SpeedTestUiState.TestingPing(
+                        networkEnv = initialEnv,
+                        edgeMetadata = meta,
+                        progress = 0f,
+                        completedProbes = 0,
+                        totalProbes = 8,
+                        currentPingMs = null,
+                        currentJitterMs = null
+                    )
+                    val (pingMs, jitterMs) = engine.measurePingAndJitter(
+                        pingUrl = endpoints.pingUrl,
+                        probeCount = 8
+                    ) { update ->
+                        _uiState.value = SpeedTestUiState.TestingPing(
+                            networkEnv = initialEnv,
+                            edgeMetadata = meta,
+                            progress = update.completedProbes.toFloat() / update.totalProbes.toFloat(),
+                            completedProbes = update.completedProbes,
+                            totalProbes = update.totalProbes,
+                            currentPingMs = update.currentPingMs,
+                            currentJitterMs = update.currentJitterMs
+                        )
+                    }
+
+                    // Phase 2: Parallel Download (4–8 streams, 10–15s, 1.5s warm-up trim)
+                    _uiState.value = SpeedTestUiState.TestingDownload(
+                        networkEnv = initialEnv,
+                        edgeMetadata = meta,
+                        progress = 0f,
+                        liveSpeedMbps = 0.0,
+                        pingMs = pingMs,
+                        jitterMs = jitterMs,
+                        samples = emptyList(),
+                        bytesTransferred = 0L,
+                        isWarmUp = true
+                    )
+                    val downloadOutcome = engine.measureDownload(
+                        downloadUrl = endpoints.downloadUrl,
+                        parallelStreams = activeSettings.parallelStreams,
+                        durationSeconds = activeSettings.testDurationSeconds,
+                        warmUpMillis = 1_500L
+                    ) { update ->
+                        _uiState.value = SpeedTestUiState.TestingDownload(
+                            networkEnv = initialEnv,
+                            edgeMetadata = meta,
+                            progress = update.progress,
+                            liveSpeedMbps = update.liveMbps,
+                            pingMs = pingMs,
+                            jitterMs = jitterMs,
+                            samples = update.samples,
+                            bytesTransferred = update.bytesTransferred,
+                            isWarmUp = update.isWarmUp
+                        )
+                    }
+
+                    // Phase 3: Parallel Upload (4–8 streams, 10–15s, 1.5s warm-up trim)
+                    _uiState.value = SpeedTestUiState.TestingUpload(
+                        networkEnv = initialEnv,
+                        edgeMetadata = meta,
+                        progress = 0f,
+                        liveSpeedMbps = 0.0,
+                        downloadMbps = downloadOutcome.steadyStateMbps,
+                        pingMs = pingMs,
+                        jitterMs = jitterMs,
+                        samples = emptyList(),
+                        bytesTransferred = 0L,
+                        isWarmUp = true
+                    )
+                    val uploadOutcome = engine.measureUpload(
+                        uploadUrl = endpoints.uploadUrl,
+                        parallelStreams = activeSettings.parallelStreams,
+                        durationSeconds = activeSettings.testDurationSeconds,
+                        warmUpMillis = 1_500L
+                    ) { update ->
+                        _uiState.value = SpeedTestUiState.TestingUpload(
+                            networkEnv = initialEnv,
+                            edgeMetadata = meta,
+                            progress = update.progress,
+                            liveSpeedMbps = update.liveMbps,
+                            downloadMbps = downloadOutcome.steadyStateMbps,
+                            pingMs = pingMs,
+                            jitterMs = jitterMs,
+                            samples = update.samples,
+                            bytesTransferred = update.bytesTransferred,
+                            isWarmUp = update.isWarmUp
+                        )
+                    }
+
+                    val record = SpeedTestRecord(
+                        timestampMillis = System.currentTimeMillis(),
+                        networkType = initialEnv.transport.name,
+                        wifiSsid = initialEnv.wifiSsid,
+                        ispName = meta.ispName,
+                        serverHost = endpoints.hostLabel,
+                        edgeColo = meta.formattedEdge,
+                        pingMs = pingMs,
+                        jitterMs = jitterMs,
+                        downloadMbps = downloadOutcome.steadyStateMbps,
+                        uploadMbps = uploadOutcome.steadyStateMbps,
+                        bytesTransferred = downloadOutcome.totalBytes + uploadOutcome.totalBytes,
+                        parallelStreams = activeSettings.parallelStreams,
+                        durationSeconds = activeSettings.testDurationSeconds,
+                        isBackgroundCheck = false
+                    )
+                    val savedId = historyRepository.saveRecord(record)
+                    _uiState.value = SpeedTestUiState.Completed(
+                        networkEnv = connectivityMonitor.snapshot(),
+                        edgeMetadata = meta,
+                        record = record.copy(id = savedId),
+                        downloadSamples = downloadOutcome.samples,
+                        uploadSamples = uploadOutcome.samples
+                    )
+                }
+
+                runnerJob.join()
+                val fault = switchFault
+                if (fault != null) {
+                    val freshEnv = connectivityMonitor.snapshot()
+                    _uiState.value = when (fault) {
+                        NetworkSwitchSignal.SwitchedTransport -> SpeedTestUiState.InterruptedOrError(
+                            networkEnv = freshEnv,
+                            edgeMetadata = _uiState.value.edgeMetadata,
+                            title = "Network Switched Mid-Test",
+                            message = "Test aborted because your device switched between Wi-Fi and cellular mid-run to prevent mixed-interface results.",
+                            isNetworkSwitch = true
+                        )
+                        NetworkSwitchSignal.ConnectionLost -> SpeedTestUiState.InterruptedOrError(
+                            networkEnv = freshEnv,
+                            edgeMetadata = _uiState.value.edgeMetadata,
+                            title = "Connection Dropped",
+                            message = "Your network connection dropped during the benchmark. Check signal stability and retry.",
+                            isNetworkSwitch = false
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                val fault = switchFault
+                if (fault != null) {
+                    val freshEnv = connectivityMonitor.snapshot()
+                    _uiState.value = SpeedTestUiState.InterruptedOrError(
+                        networkEnv = freshEnv,
+                        edgeMetadata = _uiState.value.edgeMetadata,
+                        title = if (fault is NetworkSwitchSignal.SwitchedTransport) {
+                            "Network Switched Mid-Test"
+                        } else {
+                            "Connection Dropped"
+                        },
+                        message = if (fault is NetworkSwitchSignal.SwitchedTransport) {
+                            "Test aborted because your device switched between Wi-Fi and cellular mid-run to prevent mixed-interface results."
+                        } else {
+                            "Your network connection dropped during the benchmark."
+                        },
+                        isNetworkSwitch = fault is NetworkSwitchSignal.SwitchedTransport
+                    )
+                } else {
+                    throw ce
+                }
+            } catch (e: Exception) {
+                _uiState.value = SpeedTestUiState.InterruptedOrError(
+                    networkEnv = connectivityMonitor.snapshot(),
+                    edgeMetadata = _uiState.value.edgeMetadata,
+                    title = "Speed Server Unreachable",
+                    message = e.message ?: "Unable to complete benchmark against configured server.",
+                    isNetworkSwitch = false
+                )
+            } finally {
+                switchWatcher.cancel()
+                isForegroundRunningFlag.set(false)
+            }
+        }
+    }
+
+    companion object {
+        fun factory(
+            engine: SpeedTestEngine,
+            connectivityMonitor: ConnectivityMonitor,
+            historyRepository: HistoryRepository,
+            settingsRepository: SettingsRepository,
+            isForegroundRunningFlag: AtomicBoolean
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return SpeedTestViewModel(
+                    engine = engine,
+                    connectivityMonitor = connectivityMonitor,
+                    historyRepository = historyRepository,
+                    settingsRepository = settingsRepository,
+                    isForegroundRunningFlag = isForegroundRunningFlag
+                ) as T
+            }
+        }
+    }
+}

@@ -1,0 +1,548 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.R
+import com.example.domain.math.SpeedMath
+import com.example.domain.model.BackendMode
+import com.example.domain.model.SpeedUnit
+import com.example.domain.model.UserSettings
+import com.example.ui.theme.CardElevated
+import com.example.ui.theme.CardSubtle
+import com.example.ui.theme.CyanDeep
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.GraphiteBorder
+import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SignalCoral
+import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.SlateMuted
+import com.example.ui.viewmodel.VerificationBannerState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(
+    settings: UserSettings,
+    verificationState: VerificationBannerState,
+    onSetBackendMode: (BackendMode) -> Unit,
+    onSetCustomUrl: (String) -> Unit,
+    onVerifyCustomServer: (String) -> Unit,
+    onSetParallelStreams: (Int) -> Unit,
+    onSetTestDuration: (Int) -> Unit,
+    onSetSpeedUnit: (SpeedUnit) -> Unit,
+    onSetMonitorIntervalHours: (Int) -> Unit,
+    onSetWifiOnlyBackground: (Boolean) -> Unit,
+    onSetNotifyOnSlowSpeed: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var urlDraft by remember(settings.customBaseUrl) { mutableStateOf(settings.customBaseUrl) }
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onSetNotifyOnSlowSpeed(granted)
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.headlineMedium,
+                color = InkPrimary
+            )
+
+            // Backend Card
+            SettingsSectionCard(title = stringResource(R.string.settings_section_backend)) {
+                BackendOptionRow(
+                    title = stringResource(R.string.backend_cloudflare),
+                    description = stringResource(R.string.backend_cloudflare_desc),
+                    selected = settings.backendMode == BackendMode.CLOUDFLARE,
+                    onClick = { onSetBackendMode(BackendMode.CLOUDFLARE) },
+                    modifier = Modifier.testTag("backend_cloudflare_option")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                BackendOptionRow(
+                    title = stringResource(R.string.backend_custom),
+                    description = stringResource(R.string.backend_custom_desc),
+                    selected = settings.backendMode == BackendMode.CUSTOM,
+                    onClick = { onSetBackendMode(BackendMode.CUSTOM) },
+                    modifier = Modifier.testTag("backend_custom_option")
+                )
+
+                if (settings.backendMode == BackendMode.CUSTOM) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val isUrlValid = urlDraft.isBlank() || SpeedMath.isValidHttpUrl(urlDraft)
+                    OutlinedTextField(
+                        value = urlDraft,
+                        onValueChange = {
+                            urlDraft = it
+                            onSetCustomUrl(it)
+                        },
+                        label = { Text(stringResource(R.string.label_custom_url)) },
+                        placeholder = { Text(stringResource(R.string.hint_custom_url)) },
+                        singleLine = true,
+                        isError = !isUrlValid,
+                        supportingText = if (!isUrlValid) {
+                            { Text(stringResource(R.string.error_invalid_url), color = SignalCoral) }
+                        } else null,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ElectricCyan,
+                            unfocusedBorderColor = GraphiteBorder,
+                            focusedTextColor = InkPrimary,
+                            unfocusedTextColor = InkPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_url_input")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onVerifyCustomServer(urlDraft) },
+                            enabled = SpeedMath.isValidHttpUrl(urlDraft) &&
+                                verificationState !is VerificationBannerState.Checking,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("verify_server_button")
+                        ) {
+                            if (verificationState is VerificationBannerState.Checking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ElectricCyan
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.action_verifying))
+                            } else {
+                                Text(stringResource(R.string.action_verify_endpoints))
+                            }
+                        }
+
+                        when (verificationState) {
+                            is VerificationBannerState.Success -> {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = SignalEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "Reachable (%.1f ms)",
+                                            verificationState.latencyMs
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = SignalEmerald
+                                    )
+                                }
+                            }
+                            is VerificationBannerState.Failure -> {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = SignalCoral,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = verificationState.reason,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SignalCoral
+                                    )
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+
+            // Engine Tuning Card
+            SettingsSectionCard(title = stringResource(R.string.settings_section_engine)) {
+                Text(
+                    text = stringResource(R.string.label_parallel_streams, settings.parallelStreams),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.desc_parallel_streams),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted
+                )
+                Slider(
+                    value = settings.parallelStreams.toFloat(),
+                    onValueChange = { onSetParallelStreams(it.roundToInt()) },
+                    valueRange = 4f..8f,
+                    steps = 3,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ElectricCyan,
+                        activeTrackColor = ElectricCyan,
+                        inactiveTrackColor = GraphiteBorder
+                    ),
+                    modifier = Modifier.testTag("parallel_streams_slider")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = stringResource(R.string.label_test_duration, settings.testDurationSeconds),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.desc_test_duration),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted
+                )
+                Slider(
+                    value = settings.testDurationSeconds.toFloat(),
+                    onValueChange = { onSetTestDuration(it.roundToInt()) },
+                    valueRange = 10f..15f,
+                    steps = 4,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ElectricCyan,
+                        activeTrackColor = ElectricCyan,
+                        inactiveTrackColor = GraphiteBorder
+                    ),
+                    modifier = Modifier.testTag("test_duration_slider")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = stringResource(R.string.label_default_unit),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    UnitChoiceChip(
+                        label = stringResource(R.string.unit_mbps),
+                        selected = settings.speedUnit == SpeedUnit.MBPS,
+                        onClick = { onSetSpeedUnit(SpeedUnit.MBPS) },
+                        modifier = Modifier.weight(1f).testTag("unit_choice_mbps")
+                    )
+                    UnitChoiceChip(
+                        label = stringResource(R.string.unit_mb_per_sec),
+                        selected = settings.speedUnit == SpeedUnit.MB_PER_SEC,
+                        onClick = { onSetSpeedUnit(SpeedUnit.MB_PER_SEC) },
+                        modifier = Modifier.weight(1f).testTag("unit_choice_mbps_sec")
+                    )
+                }
+            }
+
+            // 24/7 Background Monitor Card
+            SettingsSectionCard(title = stringResource(R.string.settings_section_monitor)) {
+                Text(
+                    text = stringResource(R.string.desc_background_monitor),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.label_schedule_interval),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                val intervals = listOf(
+                    0 to stringResource(R.string.interval_off),
+                    1 to stringResource(R.string.interval_1h),
+                    4 to stringResource(R.string.interval_4h),
+                    12 to stringResource(R.string.interval_12h),
+                    24 to stringResource(R.string.interval_24h)
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    intervals.forEach { (hours, label) ->
+                        val selected = settings.monitorIntervalHours == hours
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSetMonitorIntervalHours(hours) },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = ObsidianBg,
+                                labelColor = SlateMuted,
+                                selectedContainerColor = CardSubtle,
+                                selectedLabelColor = SignalEmerald
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = GraphiteBorder,
+                                selectedBorderColor = SignalEmerald.copy(alpha = 0.7f)
+                            ),
+                            modifier = Modifier.testTag("monitor_interval_${hours}h")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                SwitchSettingRow(
+                    title = stringResource(R.string.label_wifi_safeguard),
+                    description = stringResource(R.string.desc_wifi_safeguard),
+                    checked = settings.wifiOnlyBackground,
+                    onCheckedChange = onSetWifiOnlyBackground,
+                    switchTag = "wifi_safeguard_switch"
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                SwitchSettingRow(
+                    title = stringResource(R.string.label_slow_alerts),
+                    description = stringResource(
+                        R.string.desc_slow_alerts,
+                        settings.slowSpeedThresholdMbps.toInt()
+                    ),
+                    checked = settings.notifyOnSlowSpeed,
+                    onCheckedChange = { wantEnabled ->
+                        if (wantEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                onSetNotifyOnSlowSpeed(true)
+                            } else {
+                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        } else {
+                            onSetNotifyOnSlowSpeed(wantEnabled)
+                        }
+                    },
+                    switchTag = "slow_alerts_switch"
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                val lastBgText = if (settings.lastBackgroundRunMillis > 0L) {
+                    val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                        .format(Date(settings.lastBackgroundRunMillis))
+                    "${settings.lastBackgroundStatus} ($fmt)"
+                } else {
+                    settings.lastBackgroundStatus
+                }
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_last_bg_run),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateMuted
+                    )
+                    Text(
+                        text = lastBgText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricCyan
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(CardElevated)
+            .border(1.dp, GraphiteBorder, RoundedCornerShape(18.dp))
+            .padding(16.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = InkPrimary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        content()
+    }
+}
+
+@Composable
+private fun BackendOptionRow(
+    title: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) CardSubtle else ObsidianBg)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) ElectricCyan.copy(alpha = 0.7f) else GraphiteBorder,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(12.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (selected) ElectricCyan else InkPrimary
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = SlateMuted
+        )
+    }
+}
+
+@Composable
+private fun UnitChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (selected) ElectricCyan else ObsidianBg,
+            contentColor = if (selected) CyanDeep else SlateMuted
+        ),
+        modifier = modifier
+            .height(48.dp)
+            .minimumInteractiveComponentSize()
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun SwitchSettingRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    switchTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = InkPrimary
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = SlateMuted
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = CyanDeep,
+                checkedTrackColor = SignalEmerald,
+                uncheckedThumbColor = SlateMuted,
+                uncheckedTrackColor = ObsidianBg,
+                uncheckedBorderColor = GraphiteBorder
+            ),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag(switchTag)
+        )
+    }
+}

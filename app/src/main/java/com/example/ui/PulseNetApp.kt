@@ -1,0 +1,282 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.AppContainer
+import com.example.R
+import com.example.ui.navigation.PulseNetRoute
+import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TestDashboardScreen
+import com.example.ui.theme.CardSubtle
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.SurfaceBase
+import com.example.ui.viewmodel.HistoryViewModel
+import com.example.ui.viewmodel.SettingsViewModel
+import com.example.ui.viewmodel.SpeedTestViewModel
+
+private data class NavDestinationItem(
+    val route: PulseNetRoute,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+@Composable
+fun PulseNetApp(
+    appContainer: AppContainer,
+    openHistoryInitially: Boolean = false
+) {
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val speedTestViewModel: SpeedTestViewModel = viewModel(
+        factory = SpeedTestViewModel.factory(
+            engine = appContainer.speedTestEngine,
+            connectivityMonitor = appContainer.connectivityMonitor,
+            historyRepository = appContainer.historyRepository,
+            settingsRepository = appContainer.settingsRepository,
+            isForegroundRunningFlag = appContainer.isForegroundTestRunning
+        )
+    )
+    val historyViewModel: HistoryViewModel = viewModel(
+        factory = HistoryViewModel.factory(
+            historyRepository = appContainer.historyRepository,
+            settingsRepository = appContainer.settingsRepository
+        )
+    )
+    val settingsViewModel: SettingsViewModel = viewModel(
+        factory = SettingsViewModel.factory(
+            settingsRepository = appContainer.settingsRepository,
+            speedTestEngine = appContainer.speedTestEngine,
+            monitorScheduler = appContainer.backgroundMonitorScheduler
+        )
+    )
+
+    val navItems = remember {
+        listOf(
+            NavDestinationItem(
+                route = PulseNetRoute.Test,
+                labelRes = R.string.nav_test,
+                selectedIcon = Icons.Rounded.Speed,
+                unselectedIcon = Icons.Outlined.Speed,
+                testTag = "nav_tab_test"
+            ),
+            NavDestinationItem(
+                route = PulseNetRoute.History,
+                labelRes = R.string.nav_history,
+                selectedIcon = Icons.Rounded.History,
+                unselectedIcon = Icons.Outlined.History,
+                testTag = "nav_tab_history"
+            ),
+            NavDestinationItem(
+                route = PulseNetRoute.Settings,
+                labelRes = R.string.nav_settings,
+                selectedIcon = Icons.Rounded.Settings,
+                unselectedIcon = Icons.Outlined.Settings,
+                testTag = "nav_tab_settings"
+            )
+        )
+    }
+
+    LaunchedEffect(openHistoryInitially) {
+        if (openHistoryInitially) {
+            navController.navigate(PulseNetRoute.History) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+
+    val navigateToTab: (PulseNetRoute) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 640.dp
+
+        Scaffold(
+            containerColor = ObsidianBg,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!useNavRail) {
+                    NavigationBar(
+                        containerColor = SurfaceBase,
+                        contentColor = InkPrimary
+                    ) {
+                        navItems.forEach { item ->
+                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                            val label = stringResource(item.labelRes)
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateToTab(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = ElectricCyan,
+                                    selectedTextColor = ElectricCyan,
+                                    indicatorColor = CardSubtle,
+                                    unselectedIconColor = SlateMuted,
+                                    unselectedTextColor = SlateMuted
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavRail) {
+                    NavigationRail(
+                        containerColor = SurfaceBase,
+                        contentColor = InkPrimary
+                    ) {
+                        navItems.forEach { item ->
+                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                            val label = stringResource(item.labelRes)
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateToTab(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = ElectricCyan,
+                                    selectedTextColor = ElectricCyan,
+                                    indicatorColor = CardSubtle,
+                                    unselectedIconColor = SlateMuted,
+                                    unselectedTextColor = SlateMuted
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = PulseNetRoute.Test,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    composable<PulseNetRoute.Test> {
+                        val uiState by speedTestViewModel.uiState.collectAsStateWithLifecycle()
+                        val settings by speedTestViewModel.settings.collectAsStateWithLifecycle()
+                        val recentRecords by speedTestViewModel.recentRecords.collectAsStateWithLifecycle()
+                        val showMetered by speedTestViewModel.showMeteredWarning.collectAsStateWithLifecycle()
+
+                        TestDashboardScreen(
+                            uiState = uiState,
+                            settings = settings,
+                            recentRecords = recentRecords,
+                            showMeteredWarning = showMetered,
+                            snackbarHostState = snackbarHostState,
+                            onToggleUnit = speedTestViewModel::toggleUnit,
+                            onStartClick = speedTestViewModel::onStartClicked,
+                            onAbortClick = speedTestViewModel::abortTest,
+                            onConfirmMetered = speedTestViewModel::confirmMeteredStart,
+                            onDismissMetered = speedTestViewModel::dismissMeteredWarning,
+                            onRefreshNetwork = speedTestViewModel::refreshNetworkContext
+                        )
+                    }
+
+                    composable<PulseNetRoute.History> {
+                        val historyState by historyViewModel.uiState.collectAsStateWithLifecycle()
+
+                        HistoryScreen(
+                            uiState = historyState,
+                            onSelectFilter = historyViewModel::selectFilter,
+                            onDeleteRecord = historyViewModel::deleteRecord,
+                            onClearAll = historyViewModel::clearAll,
+                            onNavigateToTest = { navigateToTab(PulseNetRoute.Test) }
+                        )
+                    }
+
+                    composable<PulseNetRoute.Settings> {
+                        val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+                        val verification by settingsViewModel.verificationState.collectAsStateWithLifecycle()
+
+                        SettingsScreen(
+                            settings = settings,
+                            verificationState = verification,
+                            onSetBackendMode = settingsViewModel::setBackendMode,
+                            onSetCustomUrl = settingsViewModel::setCustomBaseUrl,
+                            onVerifyCustomServer = settingsViewModel::verifyCustomServer,
+                            onSetParallelStreams = settingsViewModel::setParallelStreams,
+                            onSetTestDuration = settingsViewModel::setTestDurationSeconds,
+                            onSetSpeedUnit = settingsViewModel::setSpeedUnit,
+                            onSetMonitorIntervalHours = settingsViewModel::setMonitorIntervalHours,
+                            onSetWifiOnlyBackground = settingsViewModel::setWifiOnlyBackground,
+                            onSetNotifyOnSlowSpeed = settingsViewModel::setNotifyOnSlowSpeed
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

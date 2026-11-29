@@ -1,0 +1,129 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.SettingsRepository
+import com.example.data.network.CustomServerCheckResult
+import com.example.data.network.SpeedTestEngine
+import com.example.domain.math.SpeedMath
+import com.example.domain.model.BackendMode
+import com.example.domain.model.SpeedUnit
+import com.example.domain.model.UserSettings
+import com.example.worker.BackgroundMonitorScheduler
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface VerificationBannerState {
+    data object Idle : VerificationBannerState
+    data object Checking : VerificationBannerState
+    data class Success(val latencyMs: Double) : VerificationBannerState
+    data class Failure(val reason: String) : VerificationBannerState
+}
+
+class SettingsViewModel(
+    private val settingsRepository: SettingsRepository,
+    private val speedTestEngine: SpeedTestEngine,
+    private val monitorScheduler: BackgroundMonitorScheduler
+) : ViewModel() {
+
+    val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = UserSettings()
+    )
+
+    private val _verificationState = MutableStateFlow<VerificationBannerState>(VerificationBannerState.Idle)
+    val verificationState: StateFlow<VerificationBannerState> = _verificationState.asStateFlow()
+
+    fun setBackendMode(mode: BackendMode) {
+        viewModelScope.launch {
+            settingsRepository.setBackendMode(mode)
+            _verificationState.value = VerificationBannerState.Idle
+        }
+    }
+
+    fun setCustomBaseUrl(url: String) {
+        viewModelScope.launch {
+            settingsRepository.setCustomBaseUrl(url)
+            _verificationState.value = VerificationBannerState.Idle
+        }
+    }
+
+    fun verifyCustomServer(url: String) {
+        if (!SpeedMath.isValidHttpUrl(url)) {
+            _verificationState.value = VerificationBannerState.Failure(
+                "Enter a valid http:// or https:// base URL"
+            )
+            return
+        }
+        viewModelScope.launch {
+            _verificationState.value = VerificationBannerState.Checking
+            when (val res = speedTestEngine.verifyCustomServer(url)) {
+                is CustomServerCheckResult.Reachable -> {
+                    _verificationState.value = VerificationBannerState.Success(res.latencyMs)
+                }
+                is CustomServerCheckResult.Unreachable -> {
+                    _verificationState.value = VerificationBannerState.Failure(res.reason)
+                }
+            }
+        }
+    }
+
+    fun setParallelStreams(streams: Int) {
+        viewModelScope.launch {
+            settingsRepository.setParallelStreams(streams)
+        }
+    }
+
+    fun setTestDurationSeconds(seconds: Int) {
+        viewModelScope.launch {
+            settingsRepository.setTestDurationSeconds(seconds)
+        }
+    }
+
+    fun setSpeedUnit(unit: SpeedUnit) {
+        viewModelScope.launch {
+            settingsRepository.setSpeedUnit(unit)
+        }
+    }
+
+    fun setMonitorIntervalHours(hours: Int) {
+        viewModelScope.launch {
+            settingsRepository.setMonitorIntervalHours(hours)
+            val current = settingsRepository.getCurrentSettings()
+            monitorScheduler.updateSchedule(hours, current.wifiOnlyBackground)
+        }
+    }
+
+    fun setWifiOnlyBackground(wifiOnly: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setWifiOnlyBackground(wifiOnly)
+            val current = settingsRepository.getCurrentSettings()
+            monitorScheduler.updateSchedule(current.monitorIntervalHours, wifiOnly)
+        }
+    }
+
+    fun setNotifyOnSlowSpeed(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setNotifyOnSlowSpeed(enabled)
+        }
+    }
+
+    companion object {
+        fun factory(
+            settingsRepository: SettingsRepository,
+            speedTestEngine: SpeedTestEngine,
+            monitorScheduler: BackgroundMonitorScheduler
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return SettingsViewModel(settingsRepository, speedTestEngine, monitorScheduler) as T
+            }
+        }
+    }
+}

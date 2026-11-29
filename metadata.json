@@ -1,0 +1,6 @@
+{
+  "name": "PulseNet",
+  "description": "Precision Android internet speed test and 24/7 Wi-Fi network monitor powered by multi-stream HTTP/2 telemetry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
