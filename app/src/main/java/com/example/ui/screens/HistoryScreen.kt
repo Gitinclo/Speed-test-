@@ -27,8 +27,10 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,8 +61,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.math.SpeedMath
+import com.example.domain.model.HealthStatus
+import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
+import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
 import com.example.ui.theme.CyanDeep
@@ -86,6 +91,7 @@ fun HistoryScreen(
     onDeleteRecord: (Long) -> Unit,
     onClearAll: () -> Unit,
     onNavigateToTest: () -> Unit,
+    onRunHealthCheck: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
@@ -119,7 +125,12 @@ fun HistoryScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     color = InkPrimary
                 )
-                if (uiState.records.isNotEmpty()) {
+                val hasItemsToClear = if (uiState.selectedFilter == HistoryFilter.WIFI_HEALTH) {
+                    uiState.healthLogs.isNotEmpty()
+                } else {
+                    uiState.records.isNotEmpty()
+                }
+                if (hasItemsToClear) {
                     IconButton(
                         onClick = { showClearDialog = true },
                         modifier = Modifier
@@ -144,18 +155,40 @@ fun HistoryScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (uiState.records.isNotEmpty()) {
-                SummaryAveragesStrip(uiState = uiState, unitStr = unitStr)
-                Spacer(modifier = Modifier.height(12.dp))
-            }
+            if (uiState.selectedFilter == HistoryFilter.WIFI_HEALTH) {
+                if (uiState.healthLogs.isEmpty()) {
+                    HealthLogEmptyState(
+                        onRunCheck = onRunHealthCheck,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(uiState.healthLogs, key = { it.id }) { log ->
+                            NetworkHealthLogCard(log = log)
+                        }
+                    }
+                }
+            } else {
+                if (uiState.records.isNotEmpty()) {
+                    SummaryAveragesStrip(uiState = uiState, unitStr = unitStr)
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
 
-            if (uiState.records.isEmpty()) {
-                HistoryEmptyState(
-                    onGoToTest = onNavigateToTest,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
+                if (uiState.records.isEmpty()) {
+                    HistoryEmptyState(
+                        onGoToTest = onNavigateToTest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
             } else if (isWide) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -214,6 +247,7 @@ fun HistoryScreen(
                             onClick = { selectedRecord = record }
                         )
                     }
+                }
                 }
             }
         }
@@ -285,7 +319,8 @@ private fun FilterChipBar(
         HistoryFilter.ALL to stringResource(R.string.history_filter_all),
         HistoryFilter.WIFI to stringResource(R.string.history_filter_wifi),
         HistoryFilter.CELLULAR to stringResource(R.string.history_filter_cellular),
-        HistoryFilter.BACKGROUND to stringResource(R.string.history_filter_auto)
+        HistoryFilter.BACKGROUND to stringResource(R.string.history_filter_auto),
+        HistoryFilter.WIFI_HEALTH to stringResource(R.string.history_filter_health)
     )
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -648,6 +683,142 @@ private fun HistoryEmptyState(
                 .testTag("empty_history_run_test_button")
         ) {
             Text(text = stringResource(R.string.action_go_to_test))
+        }
+    }
+}
+
+@Composable
+private fun NetworkHealthLogCard(log: NetworkHealthLog) {
+    val dateStr = remember(log.timestampMillis) {
+        SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(log.timestampMillis))
+    }
+    val (statusLabelRes, statusColor) = when (log.healthStatus) {
+        HealthStatus.HEALTHY -> R.string.status_health_healthy to SignalEmerald
+        HealthStatus.DEGRADED -> R.string.status_health_degraded to AmberPulse
+        HealthStatus.METERED_FALLBACK -> R.string.status_health_metered to ElectricCyan
+        HealthStatus.OFFLINE -> R.string.status_health_offline to SignalCoral
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(CardElevated)
+            .border(1.dp, GraphiteBorder, RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .testTag("health_log_card_${log.id}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Icon(
+                    imageVector = Icons.Rounded.Wifi,
+                    contentDescription = null,
+                    tint = statusColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = log.wifiSsid ?: log.transportType,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(statusColor.copy(alpha = 0.14f))
+                        .border(1.dp, statusColor.copy(alpha = 0.5f), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(statusLabelRes),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor
+                    )
+                }
+            }
+            Text(
+                text = dateStr,
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateMuted
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = log.notes,
+            style = MaterialTheme.typography.bodyMedium,
+            color = SlateMuted
+        )
+
+        val metaChips = buildList {
+            log.rssiDbm?.let { add("$it dBm") }
+            log.linkSpeedMbps?.let { add("$it Mbps PHY") }
+            log.frequencyMhz?.let { freq ->
+                add(if (freq >= 5925) "6 GHz" else if (freq >= 4900) "5 GHz" else "2.4 GHz")
+            }
+            log.pingMs?.let { add(String.format(Locale.US, "%.0f ms", it)) }
+        }
+        if (metaChips.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = metaChips.joinToString("  •  "),
+                style = MaterialTheme.typography.labelLarge,
+                color = ElectricCyan
+            )
+        }
+    }
+}
+
+@Composable
+private fun HealthLogEmptyState(
+    onRunCheck: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier.padding(24.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.NetworkCheck,
+            contentDescription = null,
+            tint = ElectricCyan,
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = stringResource(R.string.history_health_empty_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = InkPrimary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.history_health_empty_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = SlateMuted,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        Button(
+            onClick = onRunCheck,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ElectricCyan,
+                contentColor = CyanDeep
+            ),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("empty_health_run_check_button")
+        ) {
+            Text(text = stringResource(R.string.action_run_health_check))
         }
     }
 }

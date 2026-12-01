@@ -41,6 +41,20 @@ class BackgroundMonitorScheduler(private val context: Context) {
         )
     }
 
+    fun ensureWifiHealthMonitorScheduled(
+        intervalMinutes: Long = NetworkMonitorWorker.DEFAULT_INTERVAL_MINUTES
+    ) {
+        NetworkMonitorWorker.schedulePeriodic(context, intervalMinutes)
+    }
+
+    fun runWifiHealthCheckNow() {
+        NetworkMonitorWorker.runOneTimeNow(context)
+    }
+
+    fun cancelWifiHealthMonitor() {
+        NetworkMonitorWorker.cancel(context)
+    }
+
     companion object {
         const val WORK_NAME = "pulsenet_scheduled_monitor"
     }

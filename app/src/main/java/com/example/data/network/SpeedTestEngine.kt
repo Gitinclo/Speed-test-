@@ -14,19 +14,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
 @JsonClass(generateAdapter = true)
@@ -57,25 +62,26 @@ data class TransferProgressUpdate(
     val liveMbps: Double,
     val samples: List<SpeedSample>,
     val bytesTransferred: Long,
-    val isWarmUp: Boolean
+    val isWarmUp: Boolean,
+    val protocol: String = Protocol.HTTP_2.toString()
 )
 
 data class TransferOutcome(
     val steadyStateMbps: Double,
     val totalBytes: Long,
-    val samples: List<SpeedSample>
+    val samples: List<SpeedSample>,
+    val negotiatedProtocol: String = Protocol.HTTP_2.toString()
 )
 
-class SpeedTestEngine {
-
-    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-        .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false)
-        .build()
+/**
+ * Multi-stream HTTP/2 bandwidth measurement engine powered by OkHttp.
+ *
+ * Opens 4-8 concurrent HTTP/2 streams for download and upload phases, trims the initial TCP
+ * slow-start warm-up window, and emits real-time 10 Hz throughput updates.
+ */
+class SpeedTestEngine(
+    val okHttpClient: OkHttpClient = defaultOkHttpClient()
+) {
 
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
@@ -88,12 +94,7 @@ class SpeedTestEngine {
         val metaUrl = endpoints.metaUrl
             ?: return@withContext EdgeMetadata(ispName = endpoints.hostLabel)
 
-        val request = Request.Builder()
-            .url(metaUrl)
-            .header("Cache-Control", "no-store")
-            .header("Pragma", "no-cache")
-            .get()
-            .build()
+        val request = noStoreGet(metaUrl)
 
         runCatching {
             okHttpClient.newCall(request).execute().use { response ->
@@ -112,7 +113,7 @@ class SpeedTestEngine {
                         edgeColo = dto.colo,
                         city = dto.city,
                         country = dto.country,
-                        httpProtocol = dto.httpProtocol
+                        httpProtocol = dto.httpProtocol ?: response.protocol.toString()
                     )
                 } else {
                     EdgeMetadata(ispName = "Public Network")
@@ -130,11 +131,7 @@ class SpeedTestEngine {
             val pingUrl = BackendEndpoints.customPingUrl(rawBaseUrl)
                 ?: return@withContext CustomServerCheckResult.Unreachable("Invalid http/https URL")
             val startNs = System.nanoTime()
-            val request = Request.Builder()
-                .url(pingUrl)
-                .header("Cache-Control", "no-store")
-                .get()
-                .build()
+            val request = noStoreGet(pingUrl)
             try {
                 okHttpClient.newCall(request).execute().use { response ->
                     response.body?.close()
@@ -153,6 +150,24 @@ class SpeedTestEngine {
                 )
             }
         }
+
+    /**
+     * Lightweight single HTTP/2 zero-byte reachability probe used by background health checks.
+     */
+    suspend fun measureSinglePingMs(pingUrl: String): Double? = withContext(Dispatchers.IO) {
+        val request = noStoreGet(pingUrl)
+        val call = okHttpClient.newCall(request)
+        val startNs = System.nanoTime()
+        runCatching {
+            executeCancellable(call) { response ->
+                response.body?.close()
+                if (!response.isSuccessful && response.code != 204) {
+                    throw IOException("Ping failed with HTTP ${response.code}")
+                }
+                (System.nanoTime() - startNs) / 1_000_000.0
+            }
+        }.getOrNull()
+    }
 
     suspend fun measurePingAndJitter(
         pingUrl: String,
@@ -195,15 +210,55 @@ class SpeedTestEngine {
         finalStats.pingMs to finalStats.jitterMs
     }
 
+    /**
+     * Reactive real-time download stream emitting 10 Hz [TransferProgressUpdate] values.
+     */
+    fun streamDownload(
+        downloadUrl: String,
+        parallelStreams: Int = DEFAULT_PARALLEL_STREAMS,
+        durationSeconds: Int = DEFAULT_DURATION_SECONDS,
+        warmUpMillis: Long = DEFAULT_WARMUP_MS
+    ): Flow<TransferProgressUpdate> = channelFlow {
+        measureDownload(
+            downloadUrl = downloadUrl,
+            parallelStreams = parallelStreams,
+            durationSeconds = durationSeconds,
+            warmUpMillis = warmUpMillis
+        ) { update ->
+            trySend(update)
+        }
+    }
+
+    /**
+     * Reactive real-time upload stream emitting 10 Hz [TransferProgressUpdate] values.
+     */
+    fun streamUpload(
+        uploadUrl: String,
+        parallelStreams: Int = DEFAULT_PARALLEL_STREAMS,
+        durationSeconds: Int = DEFAULT_DURATION_SECONDS,
+        warmUpMillis: Long = DEFAULT_WARMUP_MS
+    ): Flow<TransferProgressUpdate> = channelFlow {
+        measureUpload(
+            uploadUrl = uploadUrl,
+            parallelStreams = parallelStreams,
+            durationSeconds = durationSeconds,
+            warmUpMillis = warmUpMillis
+        ) { update ->
+            trySend(update)
+        }
+    }
+
     suspend fun measureDownload(
         downloadUrl: String,
-        parallelStreams: Int,
-        durationSeconds: Int,
-        warmUpMillis: Long = 1_500L,
-        onProgress: (TransferProgressUpdate) -> Unit
+        parallelStreams: Int = DEFAULT_PARALLEL_STREAMS,
+        durationSeconds: Int = DEFAULT_DURATION_SECONDS,
+        warmUpMillis: Long = DEFAULT_WARMUP_MS,
+        onProgress: (TransferProgressUpdate) -> Unit = {}
     ): TransferOutcome = withContext(Dispatchers.IO) {
-        val totalDurationMs = durationSeconds * 1_000L
+        val streamCount = parallelStreams.coerceIn(1, MAX_PARALLEL_STREAMS)
+        val totalDurationMs = durationSeconds.coerceAtLeast(1) * 1_000L
         val totalBytes = AtomicLong(0L)
+        val negotiatedProtocol = AtomicReference(Protocol.HTTP_2.toString())
         val snapshots = mutableListOf<Pair<Long, Long>>()
         val uiSamples = mutableListOf<SpeedSample>()
         val startMs = System.currentTimeMillis()
@@ -215,18 +270,20 @@ class SpeedTestEngine {
                 totalDurationMs = totalDurationMs,
                 warmUpMillis = warmUpMillis,
                 totalBytes = totalBytes,
+                negotiatedProtocol = negotiatedProtocol,
                 snapshots = snapshots,
                 uiSamples = uiSamples,
                 onProgress = onProgress
             )
 
-            val workerJobs = (1..parallelStreams).map {
+            val workerJobs = (1..streamCount).map {
                 async {
                     val scratch = ByteArray(32 * 1024)
                     while (isActive && System.currentTimeMillis() < endMs) {
                         val call = okHttpClient.newCall(noStoreGet(downloadUrl))
                         try {
                             executeCancellable(call) { response ->
+                                negotiatedProtocol.set(response.protocol.toString())
                                 if (!response.isSuccessful) {
                                     throw IOException("Download HTTP ${response.code}")
                                 }
@@ -249,7 +306,7 @@ class SpeedTestEngine {
             }
 
             workerJobs.awaitAll()
-            tickerJob.cancel()
+            tickerJob.cancelAndJoin()
         }
 
         val finalElapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
@@ -262,19 +319,22 @@ class SpeedTestEngine {
         TransferOutcome(
             steadyStateMbps = steadyMbps,
             totalBytes = finalBytes,
-            samples = uiSamples.toList()
+            samples = uiSamples.toList(),
+            negotiatedProtocol = negotiatedProtocol.get()
         )
     }
 
     suspend fun measureUpload(
         uploadUrl: String,
-        parallelStreams: Int,
-        durationSeconds: Int,
-        warmUpMillis: Long = 1_500L,
-        onProgress: (TransferProgressUpdate) -> Unit
+        parallelStreams: Int = DEFAULT_PARALLEL_STREAMS,
+        durationSeconds: Int = DEFAULT_DURATION_SECONDS,
+        warmUpMillis: Long = DEFAULT_WARMUP_MS,
+        onProgress: (TransferProgressUpdate) -> Unit = {}
     ): TransferOutcome = withContext(Dispatchers.IO) {
-        val totalDurationMs = durationSeconds * 1_000L
+        val streamCount = parallelStreams.coerceIn(1, MAX_PARALLEL_STREAMS)
+        val totalDurationMs = durationSeconds.coerceAtLeast(1) * 1_000L
         val totalBytes = AtomicLong(0L)
+        val negotiatedProtocol = AtomicReference(Protocol.HTTP_2.toString())
         val snapshots = mutableListOf<Pair<Long, Long>>()
         val uiSamples = mutableListOf<SpeedSample>()
         val randomBuffer = ByteArray(256 * 1024).also { Random.nextBytes(it) }
@@ -287,12 +347,13 @@ class SpeedTestEngine {
                 totalDurationMs = totalDurationMs,
                 warmUpMillis = warmUpMillis,
                 totalBytes = totalBytes,
+                negotiatedProtocol = negotiatedProtocol,
                 snapshots = snapshots,
                 uiSamples = uiSamples,
                 onProgress = onProgress
             )
 
-            val workerJobs = (1..parallelStreams).map {
+            val workerJobs = (1..streamCount).map {
                 async {
                     while (isActive && System.currentTimeMillis() < endMs) {
                         val body = UncompressibleUploadBody(
@@ -310,6 +371,7 @@ class SpeedTestEngine {
                         val call = okHttpClient.newCall(request)
                         try {
                             executeCancellable(call) { response ->
+                                negotiatedProtocol.set(response.protocol.toString())
                                 response.body?.close()
                                 if (!response.isSuccessful) {
                                     throw IOException("Upload HTTP ${response.code}")
@@ -326,7 +388,7 @@ class SpeedTestEngine {
             }
 
             workerJobs.awaitAll()
-            tickerJob.cancel()
+            tickerJob.cancelAndJoin()
         }
 
         val finalElapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
@@ -339,7 +401,8 @@ class SpeedTestEngine {
         TransferOutcome(
             steadyStateMbps = steadyMbps,
             totalBytes = finalBytes,
-            samples = uiSamples.toList()
+            samples = uiSamples.toList(),
+            negotiatedProtocol = negotiatedProtocol.get()
         )
     }
 
@@ -393,6 +456,7 @@ class SpeedTestEngine {
         totalDurationMs: Long,
         warmUpMillis: Long,
         totalBytes: AtomicLong,
+        negotiatedProtocol: AtomicReference<String>,
         snapshots: MutableList<Pair<Long, Long>>,
         uiSamples: MutableList<SpeedSample>,
         onProgress: (TransferProgressUpdate) -> Unit
@@ -406,7 +470,7 @@ class SpeedTestEngine {
             val liveMbps = SpeedMath.calculateWindowMbps(snapshots, windowMillis = 600L)
             val isWarmUp = elapsed < warmUpMillis
             uiSamples += SpeedSample(elapsedMs = elapsed, mbps = liveMbps, isWarmUp = isWarmUp)
-            if (uiSamples.size > 60) {
+            if (uiSamples.size > 200) {
                 uiSamples.removeAt(0)
             }
             val progress = (elapsed.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
@@ -416,7 +480,8 @@ class SpeedTestEngine {
                     liveMbps = liveMbps,
                     samples = uiSamples.toList(),
                     bytesTransferred = currentBytes,
-                    isWarmUp = isWarmUp
+                    isWarmUp = isWarmUp,
+                    protocol = negotiatedProtocol.get()
                 )
             )
             if (elapsed >= totalDurationMs) break
@@ -446,6 +511,30 @@ class SpeedTestEngine {
             if (cont.isActive) {
                 cont.resumeWith(Result.failure(e))
             }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_PARALLEL_STREAMS = 6
+        const val MAX_PARALLEL_STREAMS = 8
+        const val DEFAULT_DURATION_SECONDS = 12
+        const val DEFAULT_WARMUP_MS = 1_500L
+
+        fun defaultOkHttpClient(): OkHttpClient {
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            }
+            return OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+                .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
+                .pingInterval(15, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(25, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(false)
+                .build()
         }
     }
 }

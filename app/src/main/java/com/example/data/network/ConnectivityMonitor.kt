@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.domain.model.NetworkEnvironment
 import com.example.domain.model.NetworkTransport
+import com.example.domain.model.WifiLinkMetrics
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -162,6 +163,39 @@ class ConnectivityMonitor(private val context: Context) {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkTransport.ETHERNET
             else -> NetworkTransport.UNKNOWN
         }
+    }
+
+    fun captureWifiLinkMetrics(): WifiLinkMetrics {
+        val activeNetwork = connectivityManager.activeNetwork ?: return WifiLinkMetrics()
+        val caps = connectivityManager.getNetworkCapabilities(activeNetwork)
+            ?: return WifiLinkMetrics()
+
+        val downKbps = caps.linkDownstreamBandwidthKbps.coerceAtLeast(0)
+        val upKbps = caps.linkUpstreamBandwidthKbps.coerceAtLeast(0)
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            return WifiLinkMetrics(
+                downstreamBandwidthKbps = downKbps,
+                upstreamBandwidthKbps = upKbps
+            )
+        }
+
+        val wifiInfo: WifiInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            (caps.transportInfo as? WifiInfo)
+        } else {
+            null
+        } ?: @Suppress("DEPRECATION") wifiManager?.connectionInfo
+
+        val rssi = wifiInfo?.rssi?.takeIf { it in -127..-1 }
+        val linkSpeed = wifiInfo?.linkSpeed?.takeIf { it > 0 }
+        val freq = wifiInfo?.frequency?.takeIf { it > 0 }
+
+        return WifiLinkMetrics(
+            rssiDbm = rssi,
+            linkSpeedMbps = linkSpeed,
+            frequencyMhz = freq,
+            downstreamBandwidthKbps = downKbps,
+            upstreamBandwidthKbps = upKbps
+        )
     }
 
     private fun resolveWifiSsid(caps: NetworkCapabilities): String? {

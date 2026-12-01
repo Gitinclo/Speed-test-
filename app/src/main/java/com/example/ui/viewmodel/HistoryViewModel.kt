@@ -4,10 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.HistoryRepository
+import com.example.data.local.NetworkHealthRepository
 import com.example.data.local.SettingsRepository
+import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.UserSettings
+import com.example.worker.BackgroundMonitorScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +23,8 @@ enum class HistoryFilter {
     ALL,
     WIFI,
     CELLULAR,
-    BACKGROUND
+    BACKGROUND,
+    WIFI_HEALTH
 }
 
 data class HistorySummaryStats(
@@ -33,13 +37,16 @@ data class HistorySummaryStats(
 data class HistoryUiState(
     val selectedFilter: HistoryFilter = HistoryFilter.ALL,
     val records: List<SpeedTestRecord> = emptyList(),
+    val healthLogs: List<NetworkHealthLog> = emptyList(),
     val summary: HistorySummaryStats = HistorySummaryStats(),
     val speedUnit: SpeedUnit = SpeedUnit.MBPS
 )
 
 class HistoryViewModel(
     private val historyRepository: HistoryRepository,
-    private val settingsRepository: SettingsRepository
+    private val networkHealthRepository: NetworkHealthRepository,
+    private val settingsRepository: SettingsRepository,
+    private val monitorScheduler: BackgroundMonitorScheduler
 ) : ViewModel() {
 
     private val _selectedFilter = MutableStateFlow(HistoryFilter.ALL)
@@ -47,14 +54,16 @@ class HistoryViewModel(
 
     val uiState: StateFlow<HistoryUiState> = combine(
         historyRepository.observeAllRecords(),
+        networkHealthRepository.observeRecentLogs(),
         _selectedFilter,
         settingsRepository.settingsFlow
-    ) { allRecords, filter, settings: UserSettings ->
+    ) { allRecords, healthLogs, filter, settings: UserSettings ->
         val filtered = when (filter) {
             HistoryFilter.ALL -> allRecords
             HistoryFilter.WIFI -> allRecords.filter { it.networkType == "WIFI" }
             HistoryFilter.CELLULAR -> allRecords.filter { it.networkType == "CELLULAR" }
             HistoryFilter.BACKGROUND -> allRecords.filter { it.isBackgroundCheck }
+            HistoryFilter.WIFI_HEALTH -> emptyList()
         }
         val summary = if (filtered.isEmpty()) {
             HistorySummaryStats()
@@ -69,6 +78,7 @@ class HistoryViewModel(
         HistoryUiState(
             selectedFilter = filter,
             records = filtered,
+            healthLogs = healthLogs,
             summary = summary,
             speedUnit = settings.speedUnit
         )
@@ -90,18 +100,33 @@ class HistoryViewModel(
 
     fun clearAll() {
         viewModelScope.launch {
-            historyRepository.clearAll()
+            if (_selectedFilter.value == HistoryFilter.WIFI_HEALTH) {
+                networkHealthRepository.clearAll()
+            } else {
+                historyRepository.clearAll()
+            }
         }
+    }
+
+    fun runHealthCheckNow() {
+        monitorScheduler.runWifiHealthCheckNow()
     }
 
     companion object {
         fun factory(
             historyRepository: HistoryRepository,
-            settingsRepository: SettingsRepository
+            networkHealthRepository: NetworkHealthRepository,
+            settingsRepository: SettingsRepository,
+            monitorScheduler: BackgroundMonitorScheduler
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return HistoryViewModel(historyRepository, settingsRepository) as T
+                return HistoryViewModel(
+                    historyRepository = historyRepository,
+                    networkHealthRepository = networkHealthRepository,
+                    settingsRepository = settingsRepository,
+                    monitorScheduler = monitorScheduler
+                ) as T
             }
         }
     }

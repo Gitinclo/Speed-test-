@@ -3,11 +3,13 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.NetworkHealthRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.network.CustomServerCheckResult
 import com.example.data.network.SpeedTestEngine
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BackendMode
+import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.UserSettings
 import com.example.worker.BackgroundMonitorScheduler
@@ -27,6 +29,7 @@ sealed interface VerificationBannerState {
 
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
+    private val networkHealthRepository: NetworkHealthRepository,
     private val speedTestEngine: SpeedTestEngine,
     private val monitorScheduler: BackgroundMonitorScheduler
 ) : ViewModel() {
@@ -36,6 +39,13 @@ class SettingsViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = UserSettings()
     )
+
+    val latestHealthLog: StateFlow<NetworkHealthLog?> = networkHealthRepository.observeLatestLog()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = null
+        )
 
     private val _verificationState = MutableStateFlow<VerificationBannerState>(VerificationBannerState.Idle)
     val verificationState: StateFlow<VerificationBannerState> = _verificationState.asStateFlow()
@@ -114,15 +124,25 @@ class SettingsViewModel(
         }
     }
 
+    fun runWifiHealthCheckNow() {
+        monitorScheduler.runWifiHealthCheckNow()
+    }
+
     companion object {
         fun factory(
             settingsRepository: SettingsRepository,
+            networkHealthRepository: NetworkHealthRepository,
             speedTestEngine: SpeedTestEngine,
             monitorScheduler: BackgroundMonitorScheduler
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return SettingsViewModel(settingsRepository, speedTestEngine, monitorScheduler) as T
+                return SettingsViewModel(
+                    settingsRepository = settingsRepository,
+                    networkHealthRepository = networkHealthRepository,
+                    speedTestEngine = speedTestEngine,
+                    monitorScheduler = monitorScheduler
+                ) as T
             }
         }
     }

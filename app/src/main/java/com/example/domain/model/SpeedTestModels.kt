@@ -67,6 +67,39 @@ data class SpeedSample(
     val isWarmUp: Boolean
 )
 
+enum class HealthStatus {
+    HEALTHY,
+    DEGRADED,
+    METERED_FALLBACK,
+    OFFLINE
+}
+
+data class WifiLinkMetrics(
+    val rssiDbm: Int? = null,
+    val linkSpeedMbps: Int? = null,
+    val frequencyMhz: Int? = null,
+    val downstreamBandwidthKbps: Int = 0,
+    val upstreamBandwidthKbps: Int = 0
+)
+
+data class NetworkHealthLog(
+    val id: Long = 0L,
+    val timestampMillis: Long,
+    val isWifiConnected: Boolean,
+    val transportType: String,
+    val wifiSsid: String?,
+    val rssiDbm: Int?,
+    val linkSpeedMbps: Int?,
+    val frequencyMhz: Int?,
+    val downstreamBandwidthKbps: Int,
+    val upstreamBandwidthKbps: Int,
+    val isMetered: Boolean,
+    val isValidated: Boolean,
+    val pingMs: Double?,
+    val healthStatus: HealthStatus,
+    val notes: String
+)
+
 data class SpeedTestRecord(
     val id: Long = 0L,
     val timestampMillis: Long,
@@ -137,6 +170,7 @@ sealed interface SpeedTestUiState {
         val pingMs: Double,
         val jitterMs: Double,
         val samples: List<SpeedSample>,
+        val downloadSamples: List<SpeedSample> = emptyList(),
         val bytesTransferred: Long,
         val isWarmUp: Boolean
     ) : SpeedTestUiState

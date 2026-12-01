@@ -85,12 +85,15 @@ fun PulseNetApp(
     val historyViewModel: HistoryViewModel = viewModel(
         factory = HistoryViewModel.factory(
             historyRepository = appContainer.historyRepository,
-            settingsRepository = appContainer.settingsRepository
+            networkHealthRepository = appContainer.networkHealthRepository,
+            settingsRepository = appContainer.settingsRepository,
+            monitorScheduler = appContainer.backgroundMonitorScheduler
         )
     )
     val settingsViewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(
             settingsRepository = appContainer.settingsRepository,
+            networkHealthRepository = appContainer.networkHealthRepository,
             speedTestEngine = appContainer.speedTestEngine,
             monitorScheduler = appContainer.backgroundMonitorScheduler
         )
@@ -253,17 +256,20 @@ fun PulseNetApp(
                             onSelectFilter = historyViewModel::selectFilter,
                             onDeleteRecord = historyViewModel::deleteRecord,
                             onClearAll = historyViewModel::clearAll,
-                            onNavigateToTest = { navigateToTab(PulseNetRoute.Test) }
+                            onNavigateToTest = { navigateToTab(PulseNetRoute.Test) },
+                            onRunHealthCheck = historyViewModel::runHealthCheckNow
                         )
                     }
 
                     composable<PulseNetRoute.Settings> {
                         val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
                         val verification by settingsViewModel.verificationState.collectAsStateWithLifecycle()
+                        val latestHealthLog by settingsViewModel.latestHealthLog.collectAsStateWithLifecycle()
 
                         SettingsScreen(
                             settings = settings,
                             verificationState = verification,
+                            latestHealthLog = latestHealthLog,
                             onSetBackendMode = settingsViewModel::setBackendMode,
                             onSetCustomUrl = settingsViewModel::setCustomBaseUrl,
                             onVerifyCustomServer = settingsViewModel::verifyCustomServer,
@@ -272,7 +278,8 @@ fun PulseNetApp(
                             onSetSpeedUnit = settingsViewModel::setSpeedUnit,
                             onSetMonitorIntervalHours = settingsViewModel::setMonitorIntervalHours,
                             onSetWifiOnlyBackground = settingsViewModel::setWifiOnlyBackground,
-                            onSetNotifyOnSlowSpeed = settingsViewModel::setNotifyOnSlowSpeed
+                            onSetNotifyOnSlowSpeed = settingsViewModel::setNotifyOnSlowSpeed,
+                            onRunHealthCheckNow = settingsViewModel::runWifiHealthCheckNow
                         )
                     }
                 }

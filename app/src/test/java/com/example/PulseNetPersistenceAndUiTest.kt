@@ -138,10 +138,76 @@ class PulseNetPersistenceAndUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("speedometer_gauge").assertIsDisplayed()
         composeRule.onNodeWithTag("network_context_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("realtime_bandwidth_chart").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("unit_toggle_pill").performScrollTo().performClick()
         composeRule.onNodeWithTag("start_test_button").performScrollTo().assertIsDisplayed().performClick()
 
         assertTrue(unitToggled)
         assertTrue(startClicked)
+    }
+
+    @Test
+    fun `dashboard renders dual-series realtime bandwidth chart during active upload session`() {
+        val downSamples = listOf(
+            com.example.domain.model.SpeedSample(500L, 120.0, true),
+            com.example.domain.model.SpeedSample(2_000L, 285.4, false),
+            com.example.domain.model.SpeedSample(6_000L, 312.8, false)
+        )
+        val upSamples = listOf(
+            com.example.domain.model.SpeedSample(500L, 48.0, true),
+            com.example.domain.model.SpeedSample(2_500L, 114.2, false)
+        )
+
+        composeRule.setContent {
+            PulseNetTheme {
+                TestDashboardScreen(
+                    uiState = SpeedTestUiState.TestingUpload(
+                        networkEnv = NetworkEnvironment(
+                            transport = NetworkTransport.WIFI,
+                            isConnected = true,
+                            isMetered = false,
+                            isValidated = true
+                        ),
+                        edgeMetadata = EdgeMetadata(
+                            ispName = "Cloudflare Fiber",
+                            edgeColo = "BOM",
+                            city = "Mumbai"
+                        ),
+                        progress = 0.45f,
+                        liveSpeedMbps = 114.2,
+                        downloadMbps = 312.8,
+                        pingMs = 13.4,
+                        jitterMs = 1.2,
+                        samples = upSamples,
+                        downloadSamples = downSamples,
+                        bytesTransferred = 95_000_000L,
+                        isWarmUp = false
+                    ),
+                    settings = UserSettings(),
+                    recentRecords = emptyList(),
+                    showMeteredWarning = false,
+                    snackbarHostState = SnackbarHostState(),
+                    onToggleUnit = {},
+                    onStartClick = {},
+                    onAbortClick = {},
+                    onConfirmMetered = {},
+                    onDismissMetered = {},
+                    onRefreshNetwork = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("circular_speed_gauge").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("realtime_bandwidth_chart").performScrollTo().assertIsDisplayed()
+        assertEquals(500.0, com.example.ui.components.computeNiceAxisMax(312.8), 0.001)
+        assertEquals(
+            285.4,
+            com.example.ui.components.nearestSampleValue(
+                downSamples.map { it.elapsedMs to it.mbps },
+                2_100L
+            )!!,
+            0.001
+        )
     }
 }

@@ -272,6 +272,7 @@ class SpeedTestViewModel(
                         pingMs = pingMs,
                         jitterMs = jitterMs,
                         samples = emptyList(),
+                        downloadSamples = downloadOutcome.samples,
                         bytesTransferred = 0L,
                         isWarmUp = true
                     )
@@ -290,6 +291,7 @@ class SpeedTestViewModel(
                             pingMs = pingMs,
                             jitterMs = jitterMs,
                             samples = update.samples,
+                            downloadSamples = downloadOutcome.samples,
                             bytesTransferred = update.bytesTransferred,
                             isWarmUp = update.isWarmUp
                         )

@@ -38,6 +38,14 @@
     <string name="phase_warmup_tag">TCP Warm-up</string>
     <string name="phase_steady_tag">Steady-State</string>
     <string name="cd_speedometer_gauge">Speedometer telemetry gauge</string>
+    <string name="label_peak_fmt">Peak %1$s %2$s</string>
+    <string name="label_peak_speed_fmt">PEAK %1$s %2$s</string>
+    <string name="chart_live_title">REAL-TIME THROUGHPUT</string>
+    <string name="chart_empty_hint">Start a speed test to plot live Download &amp; Upload curves</string>
+    <string name="chart_legend_down">Download</string>
+    <string name="chart_legend_up">Upload</string>
+    <string name="chart_warmup_label">Warm-up</string>
+    <string name="cd_realtime_bandwidth_chart">Real-time download and upload bandwidth line chart</string>
 
     <!-- Metric Labels -->
     <string name="metric_ping">PING</string>
@@ -78,7 +86,16 @@
     <string name="history_filter_wifi">Wi-Fi</string>
     <string name="history_filter_cellular">Cellular</string>
     <string name="history_filter_auto">24/7 Auto</string>
+    <string name="history_filter_health">Wi-Fi Health</string>
     <string name="history_badge_auto">24/7 Auto</string>
+    <string name="history_health_empty_title">No Wi-Fi health checks yet</string>
+    <string name="history_health_empty_body">NetworkMonitorWorker automatically logs Wi-Fi connectivity, signal strength, and latency every 15 minutes, or you can trigger a check now.</string>
+    <string name="action_run_health_check">Check Wi-Fi Health Now</string>
+    <string name="label_last_health_check">Last Wi-Fi Health Check</string>
+    <string name="status_health_healthy">Healthy</string>
+    <string name="status_health_degraded">Degraded</string>
+    <string name="status_health_metered">Metered</string>
+    <string name="status_health_offline">Offline</string>
     <string name="history_avg_down">Avg Down</string>
     <string name="history_avg_up">Avg Up</string>
     <string name="history_avg_ping">Avg Ping</string>

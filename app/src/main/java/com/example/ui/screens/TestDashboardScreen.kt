@@ -57,10 +57,11 @@ import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedTestUiState
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.UserSettings
-import com.example.ui.components.LiveSparkline
+import com.example.ui.components.ChartActiveSeries
 import com.example.ui.components.MetricTriadRow
 import com.example.ui.components.NetworkContextCard
 import com.example.ui.components.NetworkSwitchAlertCard
+import com.example.ui.components.RealtimeBandwidthChart
 import com.example.ui.components.SpeedometerGauge
 import com.example.ui.components.UnitTogglePill
 import com.example.ui.components.phaseAccentColor
@@ -146,11 +147,33 @@ fun TestDashboardScreen(
     val isErrorPhase = uiState is SpeedTestUiState.InterruptedOrError
     val accent = phaseAccentColor(isUploadPhase, isErrorPhase, isCompletePhase)
 
-    val sparkSamples: List<SpeedSample> = when (uiState) {
+    val downloadChartSamples: List<SpeedSample> = when (uiState) {
         is SpeedTestUiState.TestingDownload -> uiState.samples
-        is SpeedTestUiState.TestingUpload -> uiState.samples
+        is SpeedTestUiState.TestingUpload -> uiState.downloadSamples
         is SpeedTestUiState.Completed -> uiState.downloadSamples
         else -> emptyList()
+    }
+    val uploadChartSamples: List<SpeedSample> = when (uiState) {
+        is SpeedTestUiState.TestingUpload -> uiState.samples
+        is SpeedTestUiState.Completed -> uiState.uploadSamples
+        else -> emptyList()
+    }
+    val activeChartSeries = when (uiState) {
+        is SpeedTestUiState.TestingDownload -> ChartActiveSeries.DOWNLOAD
+        is SpeedTestUiState.TestingUpload -> ChartActiveSeries.UPLOAD
+        else -> ChartActiveSeries.NONE
+    }
+    val peakGaugeSpeedMbps: Double? = when (uiState) {
+        is SpeedTestUiState.TestingDownload -> uiState.samples.maxOfOrNull { it.mbps }
+            ?.coerceAtLeast(uiState.liveSpeedMbps)
+            ?: uiState.liveSpeedMbps.takeIf { it > 0.0 }
+        is SpeedTestUiState.TestingUpload -> uiState.samples.maxOfOrNull { it.mbps }
+            ?.coerceAtLeast(uiState.liveSpeedMbps)
+            ?: uiState.liveSpeedMbps.takeIf { it > 0.0 }
+        is SpeedTestUiState.Completed -> uiState.downloadSamples.maxOfOrNull { it.mbps }
+            ?.coerceAtLeast(uiState.record.downloadMbps)
+            ?: uiState.record.downloadMbps
+        else -> null
     }
 
     val pingDisplay = when (uiState) {
@@ -226,14 +249,17 @@ fun TestDashboardScreen(
                         phaseProgress = phaseProgress,
                         accentColor = accent,
                         isActive = uiState.isRunning,
-                        isWarmUp = isWarmUp
+                        isWarmUp = isWarmUp,
+                        peakSpeedMbps = peakGaugeSpeedMbps
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    LiveSparkline(
-                        samples = sparkSamples,
+                    RealtimeBandwidthChart(
+                        downloadSamples = downloadChartSamples,
+                        uploadSamples = uploadChartSamples,
+                        durationSeconds = settings.testDurationSeconds,
                         unit = settings.speedUnit,
-                        accentColor = accent,
-                        modifier = Modifier.widthIn(max = 420.dp)
+                        activeSeries = activeChartSeries,
+                        modifier = Modifier.widthIn(max = 460.dp)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     PrimaryTestActionButton(
@@ -347,13 +373,16 @@ fun TestDashboardScreen(
                             phaseProgress = phaseProgress,
                             accentColor = accent,
                             isActive = uiState.isRunning,
-                            isWarmUp = isWarmUp
+                            isWarmUp = isWarmUp,
+                            peakSpeedMbps = peakGaugeSpeedMbps
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        LiveSparkline(
-                            samples = sparkSamples,
+                        RealtimeBandwidthChart(
+                            downloadSamples = downloadChartSamples,
+                            uploadSamples = uploadChartSamples,
+                            durationSeconds = settings.testDurationSeconds,
                             unit = settings.speedUnit,
-                            accentColor = accent
+                            activeSeries = activeChartSeries
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         MetricTriadRow(

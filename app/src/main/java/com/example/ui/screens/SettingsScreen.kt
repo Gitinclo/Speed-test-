@@ -59,6 +59,7 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BackendMode
+import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.UserSettings
 import com.example.ui.theme.CardElevated
@@ -81,6 +82,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     settings: UserSettings,
     verificationState: VerificationBannerState,
+    latestHealthLog: NetworkHealthLog? = null,
     onSetBackendMode: (BackendMode) -> Unit,
     onSetCustomUrl: (String) -> Unit,
     onVerifyCustomServer: (String) -> Unit,
@@ -90,6 +92,7 @@ fun SettingsScreen(
     onSetMonitorIntervalHours: (Int) -> Unit,
     onSetWifiOnlyBackground: (Boolean) -> Unit,
     onSetNotifyOnSlowSpeed: (Boolean) -> Unit,
+    onRunHealthCheckNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -414,6 +417,44 @@ fun SettingsScreen(
                     Text(
                         text = lastBgText,
                         style = MaterialTheme.typography.labelLarge,
+                        color = ElectricCyan
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                val healthSummaryText = if (latestHealthLog != null) {
+                    val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                        .format(Date(latestHealthLog.timestampMillis))
+                    "${latestHealthLog.healthStatus.name} • $fmt"
+                } else {
+                    "Pending first check"
+                }
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_last_health_check),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateMuted
+                    )
+                    Text(
+                        text = healthSummaryText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SignalEmerald
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onRunHealthCheckNow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("run_health_check_now_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_run_health_check),
                         color = ElectricCyan
                     )
                 }
