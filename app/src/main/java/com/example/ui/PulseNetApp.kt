@@ -115,11 +115,15 @@ fun PulseNetApp(
     val subscriptionViewModel: SubscriptionViewModel = viewModel(
         factory = SubscriptionViewModel.factory(
             subscriptionRepository = appContainer.subscriptionRepository,
-            playBillingClientManager = appContainer.playBillingClientManager
+            playBillingClientManager = appContainer.playBillingClientManager,
+            guardrailQuotaRepository = appContainer.guardrailQuotaRepository,
+            telemetryIntegritySigner = appContainer.telemetryIntegritySigner
         )
     )
 
     val entitlement by subscriptionViewModel.entitlement.collectAsStateWithLifecycle()
+    val guardrailHealth by subscriptionViewModel.guardrailHealth.collectAsStateWithLifecycle()
+    val auditLedger by subscriptionViewModel.auditLedger.collectAsStateWithLifecycle()
 
     val navItems = remember {
         listOf(
@@ -343,6 +347,11 @@ fun PulseNetApp(
                             verificationState = verification,
                             latestHealthLog = latestHealthLog,
                             entitlement = entitlement,
+                            guardrailHealth = guardrailHealth,
+                            auditLedger = auditLedger,
+                            onRunSweeperNow = subscriptionViewModel::runExpirationSweeperNow,
+                            onTestStaleEvent = subscriptionViewModel::testStaleEventGuard,
+                            onTestDuplicateReplay = subscriptionViewModel::testDuplicateReplayGuard,
                             onOpenPaywall = openPaywall,
                             onSetBackendMode = settingsViewModel::setBackendMode,
                             onSetCustomUrl = settingsViewModel::setCustomBaseUrl,
@@ -397,7 +406,10 @@ fun PulseNetApp(
                                 subscriptionViewModel.activateLocalPreview(tier)
                             },
                             onSimulateLocalStatus = subscriptionViewModel::simulateLocalStatus,
-                            onClearStatusMessage = subscriptionViewModel::clearStatusMessage
+                            onClearStatusMessage = subscriptionViewModel::clearStatusMessage,
+                            onRunSweeperNow = subscriptionViewModel::runExpirationSweeperNow,
+                            onTestStaleEvent = subscriptionViewModel::testStaleEventGuard,
+                            onTestDuplicateReplay = subscriptionViewModel::testDuplicateReplayGuard
                         )
                     }
                 }

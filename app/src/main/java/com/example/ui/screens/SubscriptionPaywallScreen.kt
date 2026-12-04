@@ -66,6 +66,7 @@ import com.example.R
 import com.example.domain.subscription.BillingCatalogOffer
 import com.example.domain.subscription.SubscriptionStatus
 import com.example.domain.subscription.SubscriptionTier
+import com.example.ui.components.GuardrailStatusPanel
 import com.example.ui.theme.AmberDeep
 import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
@@ -109,6 +110,9 @@ fun SubscriptionPaywallScreen(
     onActivateLocalPreviewTier: (SubscriptionTier) -> Unit,
     onSimulateLocalStatus: (SubscriptionStatus) -> Unit,
     onClearStatusMessage: () -> Unit,
+    onRunSweeperNow: () -> Unit = {},
+    onTestStaleEvent: () -> Unit = {},
+    onTestDuplicateReplay: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -168,9 +172,12 @@ fun SubscriptionPaywallScreen(
 
                 val isPro = uiState.entitlement.hasProAccess()
                 val statusColor = when {
-                    uiState.entitlement.status == SubscriptionStatus.PAST_DUE ||
-                        uiState.entitlement.status == SubscriptionStatus.EXPIRED -> SignalCoral
-                    uiState.entitlement.status == SubscriptionStatus.GRACE_PERIOD -> AmberPulse
+                    uiState.entitlement.isOfflineGraceExpired() ||
+                        uiState.entitlement.status == SubscriptionStatus.PAST_DUE ||
+                        uiState.entitlement.status == SubscriptionStatus.EXPIRED ||
+                        uiState.entitlement.status == SubscriptionStatus.REVOKED -> SignalCoral
+                    uiState.entitlement.status == SubscriptionStatus.GRACE_PERIOD ||
+                        uiState.entitlement.status == SubscriptionStatus.PAUSED -> AmberPulse
                     isPro -> SignalEmerald
                     else -> SlateMuted
                 }
@@ -240,19 +247,28 @@ fun SubscriptionPaywallScreen(
                 )
             }
 
-            // Lifecycle notice banner if GRACE_PERIOD, PAST_DUE, or EXPIRED
-            if (uiState.entitlement.status == SubscriptionStatus.GRACE_PERIOD ||
+            // Lifecycle notice banner for GRACE_PERIOD, ON_HOLD (PAST_DUE), PAUSED, EXPIRED, REVOKED, or Offline Grace Lock
+            val isOfflineExpired = uiState.entitlement.isOfflineGraceExpired()
+            if (isOfflineExpired ||
+                uiState.entitlement.status == SubscriptionStatus.GRACE_PERIOD ||
                 uiState.entitlement.status == SubscriptionStatus.PAST_DUE ||
-                uiState.entitlement.status == SubscriptionStatus.EXPIRED
+                uiState.entitlement.status == SubscriptionStatus.PAUSED ||
+                uiState.entitlement.status == SubscriptionStatus.EXPIRED ||
+                uiState.entitlement.status == SubscriptionStatus.REVOKED
             ) {
-                val noticeColor = if (uiState.entitlement.status == SubscriptionStatus.GRACE_PERIOD) {
-                    AmberPulse
-                } else {
-                    SignalCoral
+                val noticeColor = when {
+                    isOfflineExpired ||
+                        uiState.entitlement.status == SubscriptionStatus.PAST_DUE ||
+                        uiState.entitlement.status == SubscriptionStatus.EXPIRED ||
+                        uiState.entitlement.status == SubscriptionStatus.REVOKED -> SignalCoral
+                    else -> AmberPulse
                 }
-                val noticeText = when (uiState.entitlement.status) {
-                    SubscriptionStatus.GRACE_PERIOD -> stringResource(R.string.pro_grace_notice)
-                    SubscriptionStatus.PAST_DUE -> stringResource(R.string.pro_past_due_notice)
+                val noticeText = when {
+                    isOfflineExpired -> stringResource(R.string.pro_offline_grace_notice)
+                    uiState.entitlement.status == SubscriptionStatus.GRACE_PERIOD -> stringResource(R.string.pro_grace_notice)
+                    uiState.entitlement.status == SubscriptionStatus.PAST_DUE -> stringResource(R.string.pro_past_due_notice)
+                    uiState.entitlement.status == SubscriptionStatus.PAUSED -> stringResource(R.string.pro_paused_notice)
+                    uiState.entitlement.status == SubscriptionStatus.REVOKED -> stringResource(R.string.pro_revoked_notice)
                     else -> stringResource(R.string.pro_expired_notice)
                 }
                 Row(
@@ -289,6 +305,31 @@ fun SubscriptionPaywallScreen(
                         isCurrentActive = uiState.entitlement.hasProAccess() &&
                             uiState.entitlement.tier == offer.tier,
                         onClick = { onSelectTier(offer.tier) }
+                    )
+                }
+            }
+
+            // Exact Minor-Unit Upgrade Proration Preview (when upgrading Monthly -> Annual/Lifetime)
+            uiState.upgradeProrationQuote?.let { quote ->
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SignalEmerald.copy(alpha = 0.12f))
+                        .border(1.dp, SignalEmerald.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                        .testTag("paywall_proration_banner")
+                ) {
+                    Text(
+                        text = stringResource(R.string.pro_proration_banner_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SignalEmerald
+                    )
+                    Text(
+                        text = "Unused ${quote.remainingDays}/${quote.totalPeriodDays}d credit: -${quote.unusedCredit.formatDisplay()} • Net due: ${quote.netDueNow.formatDisplay()} ${quote.netDueNow.normalizedCurrency}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkPrimary
                     )
                 }
             }
@@ -531,7 +572,7 @@ fun SubscriptionPaywallScreen(
                                 FilterChip(
                                     selected = selected,
                                     onClick = { onSimulateLocalStatus(status) },
-                                    label = { Text(status.name) },
+                                    label = { Text(status.canonicalName) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = ObsidianBg,
                                         labelColor = SlateMuted,
@@ -545,6 +586,16 @@ fun SubscriptionPaywallScreen(
                     }
                 }
             }
+
+            // Dedicated Guardrail Status & Immutable Audit Log Panel
+            GuardrailStatusPanel(
+                entitlement = uiState.entitlement,
+                health = uiState.guardrailHealth,
+                auditLedger = uiState.auditLedger,
+                onRunSweeperNow = onRunSweeperNow,
+                onTestStaleEvent = onTestStaleEvent,
+                onTestDuplicateReplay = onTestDuplicateReplay
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
         }

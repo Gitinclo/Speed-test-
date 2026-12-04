@@ -16,10 +16,15 @@ import com.android.billingclient.api.QueryPurchasesParams
 import com.android.billingclient.api.acknowledgePurchase
 import com.android.billingclient.api.queryProductDetails
 import com.android.billingclient.api.queryPurchasesAsync
+import com.example.domain.subscription.AuditVerdict
 import com.example.domain.subscription.BillingCatalogOffer
 import com.example.domain.subscription.BillingEvent
 import com.example.domain.subscription.BillingEventType
+import com.example.domain.subscription.DoubleSubscriptionCheckResult
 import com.example.domain.subscription.EntitlementSource
+import com.example.domain.subscription.EntitlementState
+import com.example.domain.subscription.MoneyMinorUnits
+import com.example.domain.subscription.SubscriptionStateMachine
 import com.example.domain.subscription.SubscriptionTier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,14 +43,15 @@ enum class BillingConnectionState(val label: String) {
 
 sealed interface BillingLaunchResult {
     data object LaunchedPlaySheet : BillingLaunchResult
+    data class DoubleSubscriptionBlocked(val reason: String) : BillingLaunchResult
     data class FallbackToLocalPreview(val reason: String) : BillingLaunchResult
     data class Error(val message: String) : BillingLaunchResult
 }
 
 /**
  * Manages real Google Play Billing Library v7+ (`SUBS` + `INAPP`) connections,
- * product catalog queries, purchase acknowledgements, and purchase restoration,
- * feeding idempotent [BillingEvent] transitions into [SubscriptionRepository].
+ * exact integer minor-unit pricing extraction (`priceAmountMicros`), double-subscription
+ * prevention, purchase acknowledgements, and offline verification heartbeat refreshes.
  */
 class PlayBillingClientManager(
     context: Context,
@@ -167,21 +173,34 @@ class PlayBillingClientManager(
             if (details == null) {
                 BillingCatalogOffer(tier = tier)
             } else if (tier.isOneTime) {
-                val price = details.oneTimePurchaseOfferDetails?.formattedPrice ?: tier.fallbackPriceLabel
+                val offer = details.oneTimePurchaseOfferDetails
+                val price = offer?.formattedPrice ?: tier.fallbackPriceLabel
+                val minor = if (offer != null && offer.priceAmountMicros > 0L) {
+                    MoneyMinorUnits.fromMicros(offer.priceAmountMicros, offer.priceCurrencyCode)
+                } else {
+                    tier.defaultPrice
+                }
                 BillingCatalogOffer(
                     tier = tier,
                     formattedPrice = price,
+                    priceMinor = minor,
                     isLivePlayPrice = true,
                     offerToken = null,
                     hasPlayProductDetails = true
                 )
             } else {
                 val subOffer = details.subscriptionOfferDetails?.firstOrNull()
-                val phasePrice = subOffer?.pricingPhases?.pricingPhaseList?.lastOrNull()?.formattedPrice
-                    ?: tier.fallbackPriceLabel
+                val lastPhase = subOffer?.pricingPhases?.pricingPhaseList?.lastOrNull()
+                val phasePrice = lastPhase?.formattedPrice ?: tier.fallbackPriceLabel
+                val minor = if (lastPhase != null && lastPhase.priceAmountMicros > 0L) {
+                    MoneyMinorUnits.fromMicros(lastPhase.priceAmountMicros, lastPhase.priceCurrencyCode)
+                } else {
+                    tier.defaultPrice
+                }
                 BillingCatalogOffer(
                     tier = tier,
                     formattedPrice = phasePrice,
+                    priceMinor = minor,
                     isLivePlayPrice = true,
                     offerToken = subOffer?.offerToken,
                     hasPlayProductDetails = subOffer != null
@@ -197,10 +216,33 @@ class PlayBillingClientManager(
         }
     }
 
-    fun launchPurchaseFlow(activity: Activity, tier: SubscriptionTier): BillingLaunchResult {
+    fun launchPurchaseFlow(
+        activity: Activity,
+        tier: SubscriptionTier,
+        currentEntitlement: EntitlementState? = null
+    ): BillingLaunchResult {
         if (!tier.isPaidTier) {
             return BillingLaunchResult.Error("Select a paid plan to subscribe.")
         }
+
+        // Guardrail 3.3: Prevent duplicate subscription purchases on already-active tier or Lifetime Pass
+        if (currentEntitlement != null) {
+            when (val guard = SubscriptionStateMachine.checkDoubleSubscription(currentEntitlement, tier)) {
+                is DoubleSubscriptionCheckResult.Blocked -> {
+                    scope.launch {
+                        subscriptionRepository.recordGuardrailAuditEvent(
+                            verdict = AuditVerdict.DOUBLE_SUB_BLOCKED,
+                            eventType = "CHECKOUT_DOUBLE_SUB_GUARD",
+                            note = guard.reason,
+                            tier = tier
+                        )
+                    }
+                    return BillingLaunchResult.DoubleSubscriptionBlocked(guard.reason)
+                }
+                is DoubleSubscriptionCheckResult.Allowed -> Unit
+            }
+        }
+
         val details = synchronized(productDetailsByTier) { productDetailsByTier[tier] }
         if (!billingClient.isReady || details == null) {
             return BillingLaunchResult.FallbackToLocalPreview(
@@ -251,6 +293,7 @@ class PlayBillingClientManager(
         if (!billingClient.isReady) {
             val current = subscriptionRepository.getCurrentEntitlement()
             return if (current.hasProAccess()) {
+                subscriptionRepository.refreshOfflineVerification()
                 "Active ${current.tier.displayName} entitlement verified (${current.source.displayLabel})."
             } else {
                 "Google Play Billing unavailable on this device. No purchases found."
@@ -287,10 +330,12 @@ class PlayBillingClientManager(
         }
 
         val message = if (restoredCount > 0) {
+            subscriptionRepository.refreshOfflineVerification()
             "Restored $restoredCount PulseNet Pro purchase(s) from Google Play."
         } else {
             val current = subscriptionRepository.getCurrentEntitlement()
             if (current.hasProAccess() && current.source == EntitlementSource.LOCAL_PREVIEW) {
+                subscriptionRepository.refreshOfflineVerification()
                 "No Play Store purchases found. Local Preview (${current.tier.displayName}) remains active."
             } else {
                 "No active Google Play purchases found for this account."
@@ -320,6 +365,9 @@ class PlayBillingClientManager(
             }
         }
 
+        val offerPrice = _catalogOffers.value.firstOrNull { it.tier == matchedTier }?.priceMinor
+            ?: matchedTier.defaultPrice
+
         val event = BillingEvent(
             idempotencyKey = "play:${purchase.purchaseToken}:${purchase.purchaseState}:${matchedTier.name}",
             type = BillingEventType.PURCHASE_ACTIVATED,
@@ -327,9 +375,13 @@ class PlayBillingClientManager(
             source = EntitlementSource.GOOGLE_PLAY,
             occurredAtMillis = purchase.purchaseTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
             expiresAtMillis = null,
-            purchaseToken = purchase.purchaseToken
+            purchaseToken = purchase.purchaseToken,
+            amountMinor = offerPrice.amountMinor,
+            currencyCode = offerPrice.normalizedCurrency,
+            note = "Verified Google Play Billing purchase"
         )
         subscriptionRepository.applyBillingEvent(event)
+        subscriptionRepository.refreshOfflineVerification()
         _lastStatusMessage.value = "${matchedTier.displayName} activated via Google Play."
         return true
     }

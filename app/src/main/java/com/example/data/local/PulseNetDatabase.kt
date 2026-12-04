@@ -10,14 +10,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [
         SpeedTestRecordEntity::class,
-        NetworkHealthLogEntity::class
+        NetworkHealthLogEntity::class,
+        BillingAuditLedgerEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class PulseNetDatabase : RoomDatabase() {
     abstract fun speedTestDao(): SpeedTestDao
     abstract fun networkHealthDao(): NetworkHealthDao
+    abstract fun billingAuditLedgerDao(): BillingAuditLedgerDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -69,6 +71,35 @@ abstract class PulseNetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `billing_audit_ledger` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL,
+                        `correlationId` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `verdict` TEXT NOT NULL,
+                        `fromStatus` TEXT NOT NULL,
+                        `toStatus` TEXT NOT NULL,
+                        `tier` TEXT NOT NULL,
+                        `planVersion` TEXT NOT NULL,
+                        `amountMinor` INTEGER NOT NULL,
+                        `taxMinor` INTEGER NOT NULL,
+                        `currencyCode` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `redactedTokenHash` TEXT NOT NULL,
+                        `redactedNote` TEXT NOT NULL,
+                        `timestampMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_billing_audit_ledger_timestampMillis` ON `billing_audit_ledger` (`timestampMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_billing_audit_ledger_idempotencyKey` ON `billing_audit_ledger` (`idempotencyKey`)")
+            }
+        }
+
         @Volatile
         private var instance: PulseNetDatabase? = null
 
@@ -79,7 +110,7 @@ abstract class PulseNetDatabase : RoomDatabase() {
                     PulseNetDatabase::class.java,
                     "pulsenet_telemetry.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instance = it }
             }

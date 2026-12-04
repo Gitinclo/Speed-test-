@@ -267,4 +267,17 @@
     <string name="label_isp_promised_speed">ISP Plan Speed &amp; SLA Alert Threshold</string>
     <string name="cd_back_from_paywall">Navigate back from PulseNet Pro</string>
     <string name="cd_dismiss_upgrade_banner">Dismiss upgrade suggestion</string>
+
+    <!-- Engineering Guardrails & Audit Panel -->
+    <string name="guardrail_panel_title">Subscription &amp; Security Guardrails</string>
+    <string name="guardrail_panel_subtitle">9-state lifecycle, minor-unit ledger, resource caps &amp; signed ISP proof</string>
+    <string name="guardrail_action_sweep">Run Sweeper</string>
+    <string name="guardrail_action_test_stale">Test Stale Event</string>
+    <string name="guardrail_action_test_dup">Test Duplicate</string>
+    <string name="guardrail_ledger_title">IMMUTABLE BILLING &amp; AUDIT LEDGER</string>
+    <string name="guardrail_ledger_empty">No audit events recorded yet. Trigger a tier change or guardrail check to populate the append-only ledger.</string>
+    <string name="pro_paused_notice">Subscription is paused. Pro monitoring and exports will resume automatically when unpaused.</string>
+    <string name="pro_revoked_notice">Subscription was revoked (refund or voided purchase). Pro access and scheduled jobs were halted immediately.</string>
+    <string name="pro_offline_grace_notice">Offline verification window (72h) expired. Reconnect to verify your subscription and re-enable Pro features.</string>
+    <string name="pro_proration_banner_title">Exact Minor-Unit Upgrade Proration</string>
 </resources>

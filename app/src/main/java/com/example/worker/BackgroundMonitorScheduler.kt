@@ -58,6 +58,21 @@ class BackgroundMonitorScheduler(private val context: Context) {
         )
     }
 
+    /**
+     * Immediately cancels scheduled Pro speed monitoring (invoked automatically on REVOKED/EXPIRED/PAUSED).
+     */
+    fun cancelScheduledSpeedMonitor() {
+        runCatching {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        }
+    }
+
+    fun ensureExpirationSweeperScheduled() {
+        runCatching {
+            SubscriptionExpirationWorker.schedulePeriodic(context)
+        }
+    }
+
     fun ensureWifiHealthMonitorScheduled(
         intervalMinutes: Long = NetworkMonitorWorker.DEFAULT_INTERVAL_MINUTES
     ) {

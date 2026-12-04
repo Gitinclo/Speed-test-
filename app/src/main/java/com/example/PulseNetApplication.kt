@@ -11,9 +11,12 @@ import com.example.data.network.ConnectivityMonitor
 import com.example.data.network.LatencyTracker
 import com.example.data.network.NetworkDiagnosticsEngine
 import com.example.data.network.SpeedTestEngine
+import com.example.data.subscription.GuardrailQuotaRepository
 import com.example.data.subscription.PlayBillingClientManager
 import com.example.data.subscription.SubscriptionRepository
+import com.example.data.subscription.pulseNetGuardrailQuotaDataStore
 import com.example.data.subscription.pulseNetSubscriptionDataStore
+import com.example.domain.security.TelemetryIntegritySigner
 import com.example.worker.BackgroundMonitorScheduler
 import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,8 +29,21 @@ class AppContainer(context: Context) {
         NetworkHealthRepository(database.networkHealthDao())
     }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext.pulseNetDataStore) }
+    val backgroundMonitorScheduler: BackgroundMonitorScheduler by lazy {
+        BackgroundMonitorScheduler(appContext)
+    }
+    val guardrailQuotaRepository: GuardrailQuotaRepository by lazy {
+        GuardrailQuotaRepository(appContext.pulseNetGuardrailQuotaDataStore)
+    }
+    val telemetryIntegritySigner: TelemetryIntegritySigner by lazy {
+        TelemetryIntegritySigner.forContext(appContext)
+    }
     val subscriptionRepository: SubscriptionRepository by lazy {
-        SubscriptionRepository(appContext.pulseNetSubscriptionDataStore)
+        SubscriptionRepository(
+            dataStore = appContext.pulseNetSubscriptionDataStore,
+            billingAuditDao = database.billingAuditLedgerDao(),
+            onProAccessLost = { backgroundMonitorScheduler.cancelScheduledSpeedMonitor() }
+        )
     }
     val playBillingClientManager: PlayBillingClientManager by lazy {
         PlayBillingClientManager(appContext, subscriptionRepository)
@@ -45,9 +61,6 @@ class AppContainer(context: Context) {
             speedTestEngine = speedTestEngine
         )
     }
-    val backgroundMonitorScheduler: BackgroundMonitorScheduler by lazy {
-        BackgroundMonitorScheduler(appContext)
-    }
     val isForegroundTestRunning = AtomicBoolean(false)
 }
 
@@ -64,6 +77,10 @@ class PulseNetApplication : Application() {
         // Ensure periodic background Wi-Fi connectivity & health monitoring is registered
         runCatching {
             container.backgroundMonitorScheduler.ensureWifiHealthMonitorScheduled()
+        }
+        // Ensure periodic Subscription Expiration Sweeper is registered
+        runCatching {
+            container.backgroundMonitorScheduler.ensureExpirationSweeperScheduled()
         }
     }
 }

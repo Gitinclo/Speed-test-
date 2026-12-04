@@ -1,0 +1,111 @@
+﻿Here are 100 Engineering Guardrails for Subscription Protection across 10 categories (10 guardrails per category), designed for a cloud-synced web-first and cross-platform subscription architecture (covering Firebase/backend entitlements, web checkout gateways, and future Google Play Billing sync).
+1. Entitlement & Access Control Integrity
+1. Server-Authoritative Entitlements: Never trust client-side flags, localStorage, query parameters, or JWT custom claims that are not backed by a verified server entitlement record.
+2. Default-Deny Feature Gates: Every paid endpoint, worker job, and premium UI feature must default to DENIED unless an active, unexpired server entitlement explicitly grants access.
+3. Single Source of Truth: Maintain one canonical entitlements/{userId} document/table in the backend rather than scattering subscription checks across separate feature flags.
+4. Provider-Agnostic Entitlement Model: Decouple product capabilities (pro_scheduled_tests, pro_exports, ad_free) from billing provider IDs (stripe_price_id, play_product_id) via a mapping table.
+5. Short-Lived Entitlement Caching: Cache entitlement checks on edge/API nodes for no more than 60–300 seconds, with immediate cache invalidation upon webhook state changes.
+6. Strict Database Security Rules: Lock down Firestore/database entitlement paths so clients have read-only access to their own entitlements/{uid} record and zero write/update permissions.
+7. Server-Side Feature Enforcement: Enforce Pro limits (e.g., max scheduled checks, export generation, retention window) in backend APIs and background workers, not just by hiding buttons in the frontend.
+8. Cross-Platform Account Linking: Require verified authentication (e.g., Firebase Auth with verified email/OAuth) before binding a paid subscription so entitlements cannot be orphaned or hijacked.
+9. Multi-Account Token Lock: Bind each external purchaseToken or subscriptionId uniquely to a single internal userId (unique index) to prevent one purchase from unlocking multiple accounts.
+10. Graceful Downgrade Without Data Destruction: When a subscription expires, disable Pro write/automation features immediately while preserving historical user data in read-only or exportable state per retention policy.
+2. Deterministic Subscription State Machine
+1. Explicit Lifecycle States: Model subscriptions strictly with finite states: NONE, TRIALING, ACTIVE, GRACE_PERIOD, ON_HOLD / PAST_DUE, PAUSED, CANCELED, EXPIRED, REVOKED.
+2. Transition Matrix Enforcement: Reject illegal state transitions (e.g., REVOKED -> ACTIVE without a new valid purchase token) in code and log them as anomalies.
+3. Monotonic Event Ordering: Compare event timestamps (eventTimeMillis / created) against the last applied event timestamp so out-of-order webhooks never overwrite a newer state with a stale one.
+4. Cancel vs. Expire Separation: Distinguish cancelAtPeriodEnd = true (user retains Pro access until currentPeriodEnd) from EXPIRED (access ends immediately).
+5. Grace Period Access Continuity: Keep Pro entitlements active during GRACE_PERIOD while surfacing a non-blocking payment-retry banner to prevent accidental churn.
+6. Account Hold Access Suspension: Suspend Pro entitlements during ON_HOLD / PAST_DUE once the grace period lapses, while preserving subscription metadata for recovery.
+7. Pause State Handling: Explicitly handle billing pauses (PAUSED) by suspending paid quotas until the scheduled resumeTime webhook confirms renewal.
+8. Immediate Revocation on Chargeback/Refund: Transition immediately to REVOKED and strip entitlements upon receiving refund, voided-purchase, or dispute-lost events.
+9. Server UTC Time Basis: Evaluate all trial windows, grace periods, and currentPeriodEnd cutoffs exclusively against synchronized server UTC timestamps, never client device clocks.
+10. Scheduled Expiration Sweeper: Run a periodic background reconciliation job to expire subscriptions whose currentPeriodEnd has passed even if a final provider webhook was delayed or dropped.
+3. Webhook & Real-Time Notification Security
+1. Cryptographic Signature Verification: Verify HMAC signatures (e.g., Stripe Stripe-Signature, Razorpay X-Razorpay-Signature) or OIDC/JWT bearer tokens (Google Cloud Pub/Sub RTDN) on every incoming webhook before parsing payloads.
+2. Raw Body Signature Validation: Compute webhook HMAC digests against the exact raw HTTP request bytes before any JSON middleware re-serializes or mutates whitespace.
+3. Timestamp Replay Window: Reject webhooks whose signature timestamp is older than 5 minutes to block replay attacks.
+4. Strict Idempotency Keys: Store every processed event_id / messageId in an idempotency table with a unique constraint; return 200 OK immediately for duplicates without re-executing side effects.
+5. Fetch-Before-Trust Pattern: On receiving a lightweight notification (such as Google Play RTDN), query the provider's authoritative REST API (purchases.subscriptionsv2.get) to retrieve the full current subscription state.
+6. Fast Acknowledge + Async Queue: Validate signatures and enqueue webhook payloads within <500ms, offloading heavy DB/email work to an async worker with exponential backoff retries.
+7. Dead-Letter Queue (DLQ) & Alerting: Route repeatedly failing webhook events to a DLQ and trigger an operational alert so no renewal or cancellation silently drops.
+8. Endpoint URL Obfuscation & Allowlisting: Serve webhooks on dedicated, non-enumerable routes with TLS 1.2+ enforced and rate limiting against unauthenticated floods.
+9. Zero Sensitive Secrets in Webhook Logs: Redact tokens, customer emails, and signature headers before writing webhook payloads to application logs.
+10. Acknowledge Consumption (Google Play): Explicitly call subscriptions.acknowledge on the backend within 3 days of purchase verification so Google Play does not auto-refund valid subscriptions.
+4. Financial & Billing Math Precision
+1. Integer Minor-Unit Currency: Store and compute all monetary amounts in integer minor units (Long paise/cents, e.g., 49900 for ₹499.00 or 999 for $9.99)—never Float or Double.
+2. Explicit ISO-4217 Currency Codes: Pair every monetary field with an explicit uppercase currency code (INR, USD, EUR) and forbid implicit currency assumptions.
+3. Exact Decimal Tax & Proration Math: Use BigDecimal / arbitrary-precision decimal libraries with explicit rounding modes (HALF_EVEN or HALF_UP) for GST/VAT, discounts, and mid-cycle proration.
+4. Server-Side Price Catalog Lookup: Pass only planId and billingInterval from the client; resolve the actual price, currency, and tax rules exclusively on the server.
+5. Coupon & Promo Code Validation: Validate promo code eligibility, expiration, max redemptions, and single-use-per-user constraints atomically inside a database transaction.
+6. Idempotent Checkout Creation: Attach a deterministic client/session idempotency key to checkout session creation so double-clicks never spawn duplicate active subscriptions.
+7. Double-Subscription Prevention: Block creating a new subscription if the user already holds an ACTIVE or TRIALING subscription on any billing provider; route to upgrade/plan-change instead.
+8. Tax Invoice & GST/VAT Compliance: Generate immutable, sequentially numbered tax receipts/invoices capturing applicable tax splits (e.g., CGST/SGST/IGST or VAT) upon payment settlement.
+9. Proration Preview Verification: Require explicit server-calculated proration confirmation before executing plan upgrades or billing interval switches (monthly to annual).
+10. Immutable Billing Ledger: Record every charge, renewal, discount, tax, credit, and refund as an append-only double-entry ledger record rather than mutating past totals.
+5. Trial, Promo & Refund Abuse Prevention
+1. One Trial Per Identity & Payment Instrument: Enforce trial eligibility across userId, normalized email (+alias and dot-stripped canonicalization), and payment method fingerprint (card_fingerprint / upi_vpa_hash).
+2. Upfront Trial Eligibility Check: Check trial eligibility on the backend before initializing a trial checkout session, silently falling back to standard paid pricing if already consumed.
+3. Disposable Email Blocking: Reject known throwaway/disposable email domains during signup and trial activation.
+4. Rate-Limited Checkout Attempts: Throttle checkout session creation per IP, device fingerprint, and userId to prevent automated card-testing (carding) attacks.
+5. 3DS / Strong Customer Authentication (SCA): Enforce 3D Secure / RBI e-mandate / SCA flows on initial subscription setup and high-risk renewals to shift fraud liability and reduce chargebacks.
+6. Voided Purchases Polling (Google Play): Periodically poll Google Play's VoidedPurchases API in addition to listening to RTDN to catch delayed bank reversals and family-library refunds.
+7. Automated Access Clawback on Refund: Automatically revoke Pro entitlements and cancel pending scheduled background jobs as soon as a refund or chargeback webhook settles.
+8. Referral & Promo Self-Dealing Block: Prevent users from redeeming referral rewards across accounts sharing the same payment fingerprint, device ID, or subnet within a short window.
+9. Graceful Upgrade Lock: Prevent users from repeatedly toggling between plans within the same billing cycle to exploit proration rounding or trial resets.
+10. Transparent Auto-Renewal Disclosures: Display clear renewal frequency, exact post-trial amount, and one-click cancellation instructions before checkout to prevent "friendly fraud" chargebacks.
+6. Speed-Test Resource & Quota Protection (Domain-Specific)
+1. Per-Subscriber Bandwidth & Test Caps: Enforce fair-use daily/monthly caps on automated background speed tests (e.g., max 96 scheduled runs/day) so one subscriber cannot exhaust edge node capacity.
+2. Ephemeral Signed Test Tokens: Require a short-lived HMAC/JWT test authorization token from the control plane before any edge speed-test node serves multi-gigabit download/upload streams.
+3. Tiered Concurrency Limits: Enforce tier-appropriate parallel TCP/QUIC stream limits and test durations on the server side based on the verified entitlement token.
+4. Client Data-Saver & Wi-Fi Guardrails: Respect subscriber settings for Wi-Fi-only execution, monthly cellular data budgets, and battery/thermal thresholds during scheduled tests.
+5. Export & Report Rate Limiting: Rate-limit heavy PDF/CSV/JSON historical report generation per user to prevent CPU/storage exhaustion.
+6. History Retention Enforcement: Enforce tier-specific data retention windows (e.g., 7 days Free vs. 2 years Pro) via automated background TTL/partition pruning.
+7. Anti-Spoofing Result Signatures: Sign speed-test telemetry payloads with per-session nonces so free users cannot forge "Pro SLA breach" reports or manipulate public leaderboards.
+8. Node Abuse Auto-Throttling: Automatically throttle or fall back to single-stream/shorter-duration profiles if a single subscriber IP saturates an edge server continuously.
+9. Offline Entitlement Grace Window: Allow mobile/desktop clients a bounded offline grace cache (e.g., 24–72 hours signed token) for local Pro UI features while requiring online token refresh for server-side tests.
+10. Cross-Device Active Session Limits: Cap simultaneous active background monitoring agents per Pro account (e.g., up to 5 devices) to prevent credential sharing.
+7. Cross-Platform & Multi-Provider Sync (Web + Google Play)
+1. Unified Entitlement Precedence Rules: Define deterministic conflict resolution when a user has both Web and Play subscriptions (e.g., prioritize ACTIVE over GRACE_PERIOD, and longer currentPeriodEnd).
+2. Cross-Platform Cancellation Warning: Warn users clearly if they attempt to purchase on Web while already holding an active Google Play subscription (and vice versa), since stores do not auto-cancel each other.
+3. Restore Purchases Endpoint: Provide an idempotent /billing/restore API that accepts a Play purchaseToken or queries active web gateway subscriptions and re-binds valid entitlements to the current user.
+4. Provider Metadata Isolation: Store raw provider-specific fields (stripeCustomerId, razorpaySubscriptionId, playPurchaseToken) in a restricted billing_accounts collection inaccessible to clients.
+5. Account Deletion Guard: Warn users during account deletion if they have an active external subscription (especially on Google Play, which manages billing independently) and guide them to cancel in the store.
+6. Store Policy Compliance Gate: Ensure mobile builds distributed via Google Play strictly follow Play Payments Policy (no unapproved external web checkout links inside the Play binary unless compliant with regional/user-choice billing programs).
+7. Web-to-Mobile Deep-Link Sync: Trigger an immediate entitlement refresh on app foreground (onResume / visibilitychange) after a user completes checkout in an external browser tab.
+8. Unified Webhook Normalizer: Normalize Stripe, Razorpay, and Google Play RTDN events into a single internal CanonicalSubscriptionEvent schema before invoking the state machine.
+9. Sandbox vs. Production Isolation: Strictly separate sandbox/test keys, Play license-tester tokens, and staging Firestore collections from production billing data.
+10. Migration & Grandfathering Support: Version plan definitions (plan_v1, plan_v2) so legacy subscribers keep promised features and pricing when new tiers launch.
+8. Secrets, Cryptography & Privacy Hygiene
+1. Zero Client-Side Billing Secrets: Never bundle Stripe secret keys, Razorpay secrets, Google Play service-account JSON keys, or webhook signing secrets in web bundles or APKs.
+2. Secret Manager & Rotation: Store all billing API keys and service-account credentials in a dedicated secrets manager (e.g., GCP Secret Manager) with automated rotation runbooks.
+3. Least-Privilege Service Accounts: Grant the backend Google Play Developer API service account only View financial data and Manage orders and subscriptions permissions.
+4. PII & Payment Redaction in Logs: Automatically scrub names, emails, billing addresses, IP addresses, and purchaseToken strings from structured application logs.
+5. Minimal Billing Data Storage: Never store raw card numbers, CVVs, or bank account credentials; store only gateway customer IDs, last-4 digits, and brand/method type.
+6. Encrypted Database Backups: Encrypt all billing, entitlement, and ledger backups at rest (AES-256) and in transit (TLS 1.3).
+7. CORS & CSRF Protection: Enforce strict origin allowlists and CSRF/auth tokens on all checkout, portal, and plan-management endpoints.
+8. Admin Action RBAC & Audit Trail: Require role-based authorization and an immutable audit log entry (actorId, reason, beforeState, afterState, timestamp) for any manual entitlement grant or extension.
+9. GDPR / DPDP Data Export & Erasure: Support user data export and anonymization of personal identifiers upon deletion requests while retaining anonymized tax/ledger records required by law.
+10. Dependency & SDK Vulnerability Scanning: Pin billing SDK versions and run automated SCA/SBOM vulnerability scans in CI before deploying payment changes.
+9. Reconciliation, Observability & SRE
+1. Daily Provider Reconciliation Job: Run a nightly batch job comparing internal ACTIVE entitlements against authoritative Stripe, Razorpay, and Google Play subscription states, flagging any drift.
+2. Ledger-to-Gateway Settlement Check: Reconcile gross subscription receipts, gateway fees, taxes, and refunds against payout settlements on a scheduled basis.
+3. Real-Time Billing Metrics Dashboard: Track checkout conversion rate, webhook processing latency, renewal success rate, involuntary churn (PAST_DUE), and refund rate in real time.
+4. Silent Failure Alerting: Trigger high-priority alerts if webhook volume drops to zero for >15 minutes, signature failure rates spike, or entitlement sync errors exceed 0.1%.
+5. Correlation IDs Across Checkout & Webhooks: Propagate a traceId / checkoutSessionId from initial checkout request through webhook processing to final entitlement update.
+6. Circuit Breakers on Provider APIs: Wrap outbound calls to Stripe/Razorpay/Google Play APIs in timeouts, retries with jitter, and circuit breakers so third-party outages do not crash the speed-test app.
+7. Checkout Health Canary: Run synthetic test-mode checkout and entitlement verification checks in staging/canary environments on every release.
+8. Customer Support Lookup Tooling: Provide a read-only admin view showing canonical subscription state, timeline of webhook events, and last verification timestamp for rapid support triage.
+9. Automated Dunning & Recovery Emails: Trigger clear payment-failure notifications with direct payment-method update links during GRACE_PERIOD and PAST_DUE states.
+10. Disaster Recovery Replay Capability: Retain encrypted raw webhook event archives so entitlement states can be deterministically replayed and rebuilt after a database incident.
+10. Automated Testing & CI/CD Release Gates
+1. State Machine Unit Test Coverage: Achieve 100% branch coverage on all valid and invalid state transitions (TRIALING, ACTIVE, GRACE_PERIOD, ON_HOLD, CANCELED, EXPIRED, REVOKED).
+2. Duplicate & Out-of-Order Webhook Tests: Include automated tests replaying identical webhooks twice and delivering RENEWED before PURCHASED to verify idempotency and monotonic ordering.
+3. Signature Tampering Tests: Verify that modified payloads, expired timestamps, and invalid HMAC headers are rejected with 401/403 and zero state mutation.
+4. Boundary Timestamp Tests: Test exact millisecond boundaries around trial end, grace-period expiration, leap years, and timezone transitions.
+5. Currency & Rounding Regression Tests: Test minor-unit arithmetic across zero-decimal (JPY), two-decimal (INR, USD), and tax-inclusive/exclusive pricing rules.
+6. End-to-End Sandbox Checkout Tests: Automate full checkout -> webhook -> Firestore entitlement update -> Pro API unlock -> cancellation -> expiration flows against provider sandboxes.
+7. Google Play License Tester Verification: Maintain a documented manual + automated verification checklist using Play Console license test accounts (covering accelerated 5-minute renewals, grace periods, account holds, and refunds).
+8. Feature-Gate Bypass Penetration Tests: Include automated negative API tests verifying that FREE and EXPIRED tokens receive 403 Forbidden on every Pro endpoint.
+9. Zero-Downtime Schema Migrations: Enforce expand-and-contract migrations on entitlements and subscriptions tables so active checkouts never fail during deployments.
+10. Release Blocker Gate: Block production deployment if any billing state-machine test, webhook signature test, idempotency check, or entitlement security-rule test fails in CI.

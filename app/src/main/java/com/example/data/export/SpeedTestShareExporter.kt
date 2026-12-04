@@ -12,11 +12,14 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.content.FileProvider
+import com.example.PulseNetApplication
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
+import com.example.domain.subscription.AuditVerdict
+import com.example.domain.subscription.QuotaDecision
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -718,6 +721,7 @@ object SpeedTestShareExporter {
         serverRegion: ServerRegion,
         testMode: TestMode
     ): Result<Unit> = runCatching {
+        enforceExportRateLimit(context, "CSV_SINGLE_RUN_EXPORT")
         val file = withContext(Dispatchers.IO) {
             writeCsvFile(context, record, serverRegion, testMode)
         }
@@ -737,6 +741,7 @@ object SpeedTestShareExporter {
         context: Context,
         records: List<SpeedTestRecord>
     ): Result<Unit> = runCatching {
+        enforceExportRateLimit(context, "CSV_HISTORY_EXPORT")
         val file = withContext(Dispatchers.IO) {
             writeHistoryCsvFile(context, records)
         }
@@ -758,6 +763,21 @@ object SpeedTestShareExporter {
         }
         withContext(Dispatchers.Main) {
             context.startActivity(chooser)
+        }
+    }
+
+    private suspend fun enforceExportRateLimit(context: Context, eventType: String) {
+        val app = context.applicationContext as? PulseNetApplication ?: return
+        when (val decision = app.container.guardrailQuotaRepository.tryConsumeExportQuota()) {
+            is QuotaDecision.Blocked -> {
+                app.container.subscriptionRepository.recordGuardrailAuditEvent(
+                    verdict = AuditVerdict.QUOTA_BLOCKED,
+                    eventType = eventType,
+                    note = decision.reason
+                )
+                throw IllegalStateException(decision.reason)
+            }
+            is QuotaDecision.Allowed -> Unit
         }
     }
 

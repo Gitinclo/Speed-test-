@@ -17,6 +17,9 @@ import com.example.MainActivity
 import com.example.PulseNetApplication
 import com.example.R
 import com.example.domain.model.SpeedTestRecord
+import com.example.domain.subscription.AuditVerdict
+import com.example.domain.subscription.ProFeature
+import com.example.domain.subscription.QuotaDecision
 import java.util.Locale
 
 class ScheduledSpeedWorker(
@@ -26,26 +29,46 @@ class ScheduledSpeedWorker(
 
     override suspend fun doWork(): Result {
         val container = (applicationContext as PulseNetApplication).container
+        val now = System.currentTimeMillis()
         if (container.isForegroundTestRunning.get()) {
             container.settingsRepository.recordBackgroundRunStatus(
-                timestampMillis = System.currentTimeMillis(),
+                timestampMillis = now,
                 status = "Skipped (manual test active)"
             )
             return Result.success()
         }
 
+        // Guardrail 2.5: Reconcile any expired TRIALING / GRACE_PERIOD / CANCELED window first
+        container.subscriptionRepository.runExpirationSweep(nowMillis = now)
+
         val settings = container.settingsRepository.getCurrentSettings()
         val entitlement = container.subscriptionRepository.getCurrentEntitlement()
-        if (!entitlement.canUse(com.example.domain.subscription.ProFeature.SCHEDULED_MONITORING)) {
+
+        // Guardrail 6.5: Bounded 72-hour offline entitlement verification window
+        if (entitlement.isOfflineGraceExpired(now)) {
+            container.subscriptionRepository.recordGuardrailAuditEvent(
+                verdict = AuditVerdict.OFFLINE_GRACE_LOCKED,
+                eventType = "SCHEDULED_SPEED_CHECK",
+                note = "Background run paused: 72h offline verification grace window expired",
+                nowMillis = now
+            )
             container.settingsRepository.recordBackgroundRunStatus(
-                timestampMillis = System.currentTimeMillis(),
+                timestampMillis = now,
+                status = "Paused (72h offline verification required)"
+            )
+            return Result.success()
+        }
+
+        if (!entitlement.canUse(ProFeature.SCHEDULED_MONITORING, nowMillis = now)) {
+            container.settingsRepository.recordBackgroundRunStatus(
+                timestampMillis = now,
                 status = "Paused (PulseNet Pro required)"
             )
             return Result.success()
         }
 
         val currentMonthKey = java.text.SimpleDateFormat("yyyy-MM", Locale.US)
-            .format(java.util.Date())
+            .format(java.util.Date(now))
         val effectiveUsedMb = if (settings.monthlyUsageMonthKey == currentMonthKey) {
             settings.monthlyBackgroundUsedMb
         } else {
@@ -54,8 +77,14 @@ class ScheduledSpeedWorker(
         if (settings.monthlyBackgroundDataCapMb > 0 &&
             effectiveUsedMb >= settings.monthlyBackgroundDataCapMb.toDouble()
         ) {
+            container.subscriptionRepository.recordGuardrailAuditEvent(
+                verdict = AuditVerdict.QUOTA_BLOCKED,
+                eventType = "MONTHLY_DATA_CAP",
+                note = "Monthly background data cap (${settings.monthlyBackgroundDataCapMb} MB) reached",
+                nowMillis = now
+            )
             container.settingsRepository.recordBackgroundRunStatus(
-                timestampMillis = System.currentTimeMillis(),
+                timestampMillis = now,
                 status = "Paused (monthly ${settings.monthlyBackgroundDataCapMb} MB cap reached)"
             )
             return Result.success()
@@ -67,10 +96,28 @@ class ScheduledSpeedWorker(
         }
         if (settings.wifiOnlyBackground && env.isMetered) {
             container.settingsRepository.recordBackgroundRunStatus(
-                timestampMillis = System.currentTimeMillis(),
+                timestampMillis = now,
                 status = "Deferred (Wi-Fi safeguard)"
             )
             return Result.success()
+        }
+
+        // Guardrail 6.1: Enforce daily UTC scheduled background test cap (96 runs/day)
+        when (val dailyQuota = container.guardrailQuotaRepository.tryConsumeDailyBackgroundRun(now)) {
+            is QuotaDecision.Blocked -> {
+                container.subscriptionRepository.recordGuardrailAuditEvent(
+                    verdict = AuditVerdict.QUOTA_BLOCKED,
+                    eventType = "DAILY_BG_RUN_CAP",
+                    note = dailyQuota.reason,
+                    nowMillis = now
+                )
+                container.settingsRepository.recordBackgroundRunStatus(
+                    timestampMillis = now,
+                    status = "Paused (daily ${dailyQuota.limit}-run cap reached)"
+                )
+                return Result.success()
+            }
+            is QuotaDecision.Allowed -> Unit
         }
 
         return try {

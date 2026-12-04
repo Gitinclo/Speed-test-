@@ -9,11 +9,16 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import com.example.PulseNetApplication
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.TestMode
+import com.example.domain.security.SignedReportDigest
+import com.example.domain.security.TelemetryIntegritySigner
+import com.example.domain.subscription.AuditVerdict
 import com.example.domain.subscription.IspSlaAnalyzer
 import com.example.domain.subscription.IspSlaReport
+import com.example.domain.subscription.QuotaDecision
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -40,13 +45,15 @@ object IspEvidencePdfExporter {
         serverRegion: ServerRegion,
         testMode: TestMode,
         promisedDownloadMbps: Double,
-        slaThresholdPercent: Int
+        slaThresholdPercent: Int,
+        signer: TelemetryIntegritySigner = TelemetryIntegritySigner.forContext(context)
     ): File {
         val sla = IspSlaAnalyzer.evaluate(
             records = listOf(record),
             promisedDownloadMbps = promisedDownloadMbps,
             thresholdPercent = slaThresholdPercent
         )
+        val digest = signer.signSlaReport(listOf(record), sla)
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
         val file = File(dir, "pulsenet_isp_evidence_${record.timestampMillis}.pdf")
         renderPdfToFile(
@@ -54,7 +61,8 @@ object IspEvidencePdfExporter {
             title = "PulseNet ISP Speed & Telemetry Evidence",
             subtitle = "Single-Run Audit • ${serverRegion.displayName} (${serverRegion.code}) • ${testMode.displayName}",
             records = listOf(record),
-            slaReport = sla
+            slaReport = sla,
+            integrityDigest = digest
         )
         return file
     }
@@ -62,8 +70,10 @@ object IspEvidencePdfExporter {
     fun writeHistoryEvidencePdfFile(
         context: Context,
         records: List<SpeedTestRecord>,
-        slaReport: IspSlaReport
+        slaReport: IspSlaReport,
+        signer: TelemetryIntegritySigner = TelemetryIntegritySigner.forContext(context)
     ): File {
+        val digest = signer.signSlaReport(records, slaReport)
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
         val file = File(dir, "pulsenet_isp_sla_report_${System.currentTimeMillis()}.pdf")
         val ispLabel = records.firstOrNull()?.ispName ?: "Unknown ISP"
@@ -72,7 +82,8 @@ object IspEvidencePdfExporter {
             title = "PulseNet ISP SLA Compliance & Evidence Report",
             subtitle = "Provider: $ispLabel • ${records.size} Recorded Measurement(s)",
             records = records,
-            slaReport = slaReport
+            slaReport = slaReport,
+            integrityDigest = digest
         )
         return file
     }
@@ -82,7 +93,8 @@ object IspEvidencePdfExporter {
         title: String,
         subtitle: String,
         records: List<SpeedTestRecord>,
-        slaReport: IspSlaReport
+        slaReport: IspSlaReport,
+        integrityDigest: SignedReportDigest
     ) {
         val nativeSucceeded = runCatching {
             val doc = PdfDocument()
@@ -94,7 +106,8 @@ object IspEvidencePdfExporter {
                     title = title,
                     subtitle = subtitle,
                     records = records,
-                    slaReport = slaReport
+                    slaReport = slaReport,
+                    integrityDigest = integrityDigest
                 )
                 doc.finishPage(page)
 
@@ -112,7 +125,8 @@ object IspEvidencePdfExporter {
                 title = title,
                 subtitle = subtitle,
                 records = records,
-                slaReport = slaReport
+                slaReport = slaReport,
+                integrityDigest = integrityDigest
             )
         }
     }
@@ -126,7 +140,8 @@ object IspEvidencePdfExporter {
         title: String,
         subtitle: String,
         records: List<SpeedTestRecord>,
-        slaReport: IspSlaReport
+        slaReport: IspSlaReport,
+        integrityDigest: SignedReportDigest
     ) {
         val dateStamp = SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).format(Date())
         val lines = buildList {
@@ -185,6 +200,10 @@ object IspEvidencePdfExporter {
                     )
                 )
             }
+            add("------------------------------------------------------------")
+            add("INTEGRITY SEAL (${integrityDigest.algorithm}): ${integrityDigest.shortSeal}")
+            add("PAYLOAD SHA-256: ${integrityDigest.canonicalPayloadSha256}")
+            add("KEY ID: ${integrityDigest.keyFingerprint} | UTC: ${integrityDigest.signedAtUtcMillis}")
         }
 
         val streamContent = buildString {
@@ -232,7 +251,8 @@ object IspEvidencePdfExporter {
         title: String,
         subtitle: String,
         records: List<SpeedTestRecord>,
-        slaReport: IspSlaReport
+        slaReport: IspSlaReport,
+        integrityDigest: SignedReportDigest
     ) {
         val headerBg = 0xFF0A101F.toInt()
         val cyan = 0xFF00B8D4.toInt()
@@ -446,17 +466,23 @@ object IspEvidencePdfExporter {
             y += 17f
         }
 
-        // Footer
+        // Tamper-Evident Cryptographic Footer
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = mutedText
-            textSize = 8.5f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
+            textSize = 8f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         }
-        canvas.drawLine(MARGIN, PAGE_HEIGHT - 38f, PAGE_WIDTH - MARGIN, PAGE_HEIGHT - 38f, linePaint)
+        canvas.drawLine(MARGIN, PAGE_HEIGHT - 48f, PAGE_WIDTH - MARGIN, PAGE_HEIGHT - 48f, linePaint)
         canvas.drawText(
-            "PulseNet Pro ISP Accountability Report • Multi-stream telemetry with warm-up trim & loaded latency",
+            "INTEGRITY SEAL (${integrityDigest.algorithm}): ${integrityDigest.shortSeal}  |  KEY ${integrityDigest.keyFingerprint}",
             MARGIN,
-            PAGE_HEIGHT - 22f,
+            PAGE_HEIGHT - 33f,
+            footerPaint
+        )
+        canvas.drawText(
+            "SHA-256: ${integrityDigest.canonicalPayloadSha256.take(40)}...  •  PulseNet Pro Signed Evidence",
+            MARGIN,
+            PAGE_HEIGHT - 19f,
             footerPaint
         )
     }
@@ -510,6 +536,7 @@ object IspEvidencePdfExporter {
         promisedDownloadMbps: Double,
         slaThresholdPercent: Int
     ): Result<Unit> = runCatching {
+        enforceExportRateLimit(context, "PDF_SINGLE_RUN_EXPORT")
         val file = withContext(Dispatchers.IO) {
             writeSingleRunPdfFile(
                 context = context,
@@ -524,7 +551,7 @@ object IspEvidencePdfExporter {
             context = context,
             file = file,
             subject = "PulseNet ISP Speed Evidence Report",
-            body = "PulseNet Pro ISP PDF evidence report (${String.format(Locale.US, "%.1f", record.downloadMbps)} Mbps down / ${String.format(Locale.US, "%.1f", record.uploadMbps)} Mbps up)."
+            body = "PulseNet Pro Signed ISP PDF evidence report (${String.format(Locale.US, "%.1f", record.downloadMbps)} Mbps down / ${String.format(Locale.US, "%.1f", record.uploadMbps)} Mbps up)."
         )
     }
 
@@ -533,6 +560,7 @@ object IspEvidencePdfExporter {
         records: List<SpeedTestRecord>,
         slaReport: IspSlaReport
     ): Result<Unit> = runCatching {
+        enforceExportRateLimit(context, "PDF_HISTORY_SLA_EXPORT")
         val file = withContext(Dispatchers.IO) {
             writeHistoryEvidencePdfFile(context, records, slaReport)
         }
@@ -540,8 +568,23 @@ object IspEvidencePdfExporter {
             context = context,
             file = file,
             subject = "PulseNet ISP SLA Compliance Report (${records.size} tests)",
-            body = "ISP SLA compliance: ${String.format(Locale.US, "%.1f", slaReport.compliancePercent)}% (${slaReport.breachCount} breach(es) below ${String.format(Locale.US, "%.0f", slaReport.thresholdMbps)} Mbps)."
+            body = "Signed ISP SLA compliance: ${String.format(Locale.US, "%.1f", slaReport.compliancePercent)}% (${slaReport.breachCount} breach(es) below ${String.format(Locale.US, "%.0f", slaReport.thresholdMbps)} Mbps)."
         )
+    }
+
+    private suspend fun enforceExportRateLimit(context: Context, eventType: String) {
+        val app = context.applicationContext as? PulseNetApplication ?: return
+        when (val decision = app.container.guardrailQuotaRepository.tryConsumeExportQuota()) {
+            is QuotaDecision.Blocked -> {
+                app.container.subscriptionRepository.recordGuardrailAuditEvent(
+                    verdict = AuditVerdict.QUOTA_BLOCKED,
+                    eventType = eventType,
+                    note = decision.reason
+                )
+                throw IllegalStateException(decision.reason)
+            }
+            is QuotaDecision.Allowed -> Unit
+        }
     }
 
     private suspend fun launchPdfShare(

@@ -66,8 +66,11 @@ import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
 import androidx.compose.material3.LinearProgressIndicator
+import com.example.domain.subscription.BillingAuditRecord
 import com.example.domain.subscription.EntitlementState
+import com.example.domain.subscription.GuardrailHealthSnapshot
 import com.example.domain.subscription.ProFeature
+import com.example.ui.components.GuardrailStatusPanel
 import com.example.ui.components.QuickSettingsDialog
 import com.example.ui.components.SettingsProStatusCard
 import com.example.ui.theme.AmberPulse
@@ -93,6 +96,11 @@ fun SettingsScreen(
     verificationState: VerificationBannerState,
     latestHealthLog: NetworkHealthLog? = null,
     entitlement: EntitlementState = EntitlementState(),
+    guardrailHealth: GuardrailHealthSnapshot = GuardrailHealthSnapshot(),
+    auditLedger: List<BillingAuditRecord> = emptyList(),
+    onRunSweeperNow: () -> Unit = {},
+    onTestStaleEvent: () -> Unit = {},
+    onTestDuplicateReplay: () -> Unit = {},
     onOpenPaywall: () -> Unit = {},
     onSetBackendMode: (BackendMode) -> Unit,
     onSetCustomUrl: (String) -> Unit,
@@ -152,6 +160,17 @@ fun SettingsScreen(
             SettingsProStatusCard(
                 entitlement = entitlement,
                 onOpenPaywall = onOpenPaywall
+            )
+
+            // Guardrail Status & Immutable Audit Log Panel
+            GuardrailStatusPanel(
+                entitlement = entitlement,
+                health = guardrailHealth,
+                auditLedger = auditLedger,
+                onRunSweeperNow = onRunSweeperNow,
+                onTestStaleEvent = onTestStaleEvent,
+                onTestDuplicateReplay = onTestDuplicateReplay,
+                initiallyExpanded = true
             )
 
             // Test Mode & Server Region Card
