@@ -73,18 +73,19 @@ import kotlin.math.sin
 private data class GaugeScaleMark(
     val mbpsValue: Double,
     val mbpsLabel: String,
-    val mbPerSecLabel: String
+    val mbPerSecLabel: String,
+    val gbpsLabel: String
 )
 
 private val CALIBRATED_MARKS = listOf(
-    GaugeScaleMark(0.0, "0", "0"),
-    GaugeScaleMark(10.0, "10", "1.2"),
-    GaugeScaleMark(25.0, "25", "3"),
-    GaugeScaleMark(50.0, "50", "6"),
-    GaugeScaleMark(100.0, "100", "12"),
-    GaugeScaleMark(250.0, "250", "31"),
-    GaugeScaleMark(500.0, "500", "62"),
-    GaugeScaleMark(1000.0, "1G", "125")
+    GaugeScaleMark(0.0, "0", "0", "0"),
+    GaugeScaleMark(10.0, "10", "1.2", ".01"),
+    GaugeScaleMark(25.0, "25", "3", ".02"),
+    GaugeScaleMark(50.0, "50", "6", ".05"),
+    GaugeScaleMark(100.0, "100", "12", ".10"),
+    GaugeScaleMark(250.0, "250", "31", ".25"),
+    GaugeScaleMark(500.0, "500", "62", ".50"),
+    GaugeScaleMark(1000.0, "1G", "125", "1.0")
 )
 
 /**
@@ -152,21 +153,21 @@ fun CircularSpeedGauge(
         label = "pulse_alpha"
     )
 
-    val unitLabel = if (unit == SpeedUnit.MBPS) {
-        stringResource(R.string.unit_mbps)
-    } else {
-        stringResource(R.string.unit_mb_per_sec)
+    val unitLabel = when (unit) {
+        SpeedUnit.MBPS -> stringResource(R.string.unit_mbps)
+        SpeedUnit.MB_PER_SEC -> stringResource(R.string.unit_mb_per_sec)
+        SpeedUnit.GBPS -> stringResource(R.string.unit_gbps)
     }
     val convertedValue = SpeedMath.convertMbpsForUnit(animatedSpeedMbps.toDouble(), unit)
-    val formattedValue = if (convertedValue < 0.05 && !isActive) {
-        "0.0"
-    } else if (convertedValue >= 1000.0) {
-        String.format(Locale.US, "%.0f", convertedValue)
-    } else {
-        String.format(Locale.US, "%.1f", convertedValue)
+    val formattedValue = when {
+        unit == SpeedUnit.GBPS && convertedValue < 0.005 && !isActive -> "0.00"
+        unit == SpeedUnit.GBPS -> String.format(Locale.US, "%.2f", convertedValue)
+        convertedValue < 0.05 && !isActive -> "0.0"
+        convertedValue >= 1000.0 -> String.format(Locale.US, "%.0f", convertedValue)
+        else -> String.format(Locale.US, "%.1f", convertedValue)
     }
     val formattedPeak = peakSpeedMbps?.takeIf { it > 0.1 }?.let { peak ->
-        String.format(Locale.US, "%.1f", SpeedMath.convertMbpsForUnit(peak, unit))
+        SpeedMath.formatSpeedForUnit(peak, unit)
     }
 
     val textMeasurer = rememberTextMeasurer()
@@ -305,7 +306,11 @@ fun CircularSpeedGauge(
                 val frac = SpeedMath.speedToGaugeProgress(mark.mbpsValue)
                 val angleDeg = startAngle + frac * fullSweep
                 val angleRad = angleDeg * PI / 180.0
-                val label = if (unit == SpeedUnit.MBPS) mark.mbpsLabel else mark.mbPerSecLabel
+                val label = when (unit) {
+                    SpeedUnit.MBPS -> mark.mbpsLabel
+                    SpeedUnit.MB_PER_SEC -> mark.mbPerSecLabel
+                    SpeedUnit.GBPS -> mark.gbpsLabel
+                }
                 val isLit = frac <= animatedFraction && animatedFraction > 0.01f
                 val measured = textMeasurer.measure(
                     text = label,

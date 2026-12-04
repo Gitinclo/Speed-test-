@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.math.SpeedMath
+import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
@@ -84,14 +86,19 @@ fun QuickSettingsDialog(
     initialMode: TestMode,
     initialDataCapMb: Int = 0,
     initialSaveHistory: Boolean = true,
+    initialProtocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
+    initialSingleStreamEnabled: Boolean = false,
     onDismiss: () -> Unit,
     onApply: (ServerRegion, TestMode) -> Unit = { _, _ -> },
-    onApplyProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null
+    onApplyProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
+    onApplyProProfile: ((ServerRegion, TestMode, Int, Boolean, HttpProtocolPreference, Boolean) -> Unit)? = null
 ) {
     var selectedRegion by remember(initialRegion) { mutableStateOf(initialRegion) }
     var selectedMode by remember(initialMode) { mutableStateOf(initialMode) }
     var selectedDataCapMb by remember(initialDataCapMb) { mutableStateOf(initialDataCapMb) }
     var saveHistory by remember(initialSaveHistory) { mutableStateOf(initialSaveHistory) }
+    var selectedProtocol by remember(initialProtocolPreference) { mutableStateOf(initialProtocolPreference) }
+    var singleStreamEnabled by remember(initialSingleStreamEnabled) { mutableStateOf(initialSingleStreamEnabled) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -254,6 +261,80 @@ fun QuickSettingsDialog(
                             .testTag("dialog_private_mode_switch")
                     )
                 }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = stringResource(R.string.label_http_protocol),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = SlateMuted
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    HttpProtocolPreference.entries.forEach { pref ->
+                        val selected = selectedProtocol == pref
+                        FilterChip(
+                            selected = selected,
+                            onClick = { selectedProtocol = pref },
+                            label = { Text(pref.shortLabel) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = ObsidianBg,
+                                labelColor = SlateMuted,
+                                selectedContainerColor = CardSubtle,
+                                selectedLabelColor = ElectricCyan
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = GraphiteBorder,
+                                selectedBorderColor = ElectricCyan.copy(alpha = 0.7f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dialog_protocol_${pref.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianBg)
+                        .border(1.dp, GraphiteBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = stringResource(R.string.label_single_stream_check),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.desc_single_stream_check),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMuted
+                        )
+                    }
+                    Switch(
+                        checked = singleStreamEnabled,
+                        onCheckedChange = { singleStreamEnabled = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CyanDeep,
+                            checkedTrackColor = SignalEmerald,
+                            uncheckedThumbColor = SlateMuted,
+                            uncheckedTrackColor = SurfaceBase,
+                            uncheckedBorderColor = GraphiteBorder
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("dialog_single_stream_switch")
+                    )
+                }
             }
         },
         dismissButton = {
@@ -274,6 +355,14 @@ fun QuickSettingsDialog(
                 onClick = {
                     onApply(selectedRegion, selectedMode)
                     onApplyProfile?.invoke(selectedRegion, selectedMode, selectedDataCapMb, saveHistory)
+                    onApplyProProfile?.invoke(
+                        selectedRegion,
+                        selectedMode,
+                        selectedDataCapMb,
+                        saveHistory,
+                        selectedProtocol,
+                        singleStreamEnabled
+                    )
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ElectricCyan,
@@ -428,23 +517,16 @@ fun ShareReportBottomSheet(
     unit: SpeedUnit,
     onDismiss: () -> Unit,
     onShareImage: () -> Unit,
-    onShareJson: () -> Unit
+    onShareJson: () -> Unit,
+    onShareCsv: (() -> Unit)? = null
 ) {
-    val unitStr = if (unit == SpeedUnit.MBPS) {
-        stringResource(R.string.unit_mbps)
-    } else {
-        stringResource(R.string.unit_mb_per_sec)
+    val unitStr = when (unit) {
+        SpeedUnit.MBPS -> stringResource(R.string.unit_mbps)
+        SpeedUnit.MB_PER_SEC -> stringResource(R.string.unit_mb_per_sec)
+        SpeedUnit.GBPS -> stringResource(R.string.unit_gbps)
     }
-    val downStr = String.format(
-        Locale.US,
-        "%.1f",
-        SpeedMath.convertMbpsForUnit(record.downloadMbps, unit)
-    )
-    val upStr = String.format(
-        Locale.US,
-        "%.1f",
-        SpeedMath.convertMbpsForUnit(record.uploadMbps, unit)
-    )
+    val downStr = SpeedMath.formatSpeedForUnit(record.downloadMbps, unit)
+    val upStr = SpeedMath.formatSpeedForUnit(record.uploadMbps, unit)
     val pingStr = String.format(Locale.US, "%.1f", record.pingMs)
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -520,6 +602,17 @@ fun ShareReportBottomSheet(
                 onClick = onShareJson,
                 modifier = Modifier.testTag("share_as_json_option")
             )
+
+            if (onShareCsv != null) {
+                ShareFormatOptionCard(
+                    title = stringResource(R.string.share_option_csv_title),
+                    description = stringResource(R.string.share_option_csv_desc),
+                    icon = Icons.Rounded.TableChart,
+                    accent = ElectricCyan,
+                    onClick = onShareCsv,
+                    modifier = Modifier.testTag("share_as_csv_option")
+                )
+            }
         }
     }
 }

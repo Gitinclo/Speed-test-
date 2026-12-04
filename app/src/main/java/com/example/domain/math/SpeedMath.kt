@@ -4,7 +4,10 @@ import com.example.domain.model.BufferbloatGrade
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedUnit
 import java.net.URI
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 
 data class PingJitterResult(
@@ -26,14 +29,32 @@ object SpeedMath {
     }
 
     /**
-     * Converts decimal Mbps to the active display unit (Mbps or MB/s).
+     * Converts decimal Mbps to the active display unit (Mbps, MB/s, or Gbps).
      */
     fun convertMbpsForUnit(mbps: Double, unit: SpeedUnit): Double {
         val safeMbps = mbps.coerceAtLeast(0.0)
         return when (unit) {
             SpeedUnit.MBPS -> safeMbps
             SpeedUnit.MB_PER_SEC -> safeMbps / 8.0
+            SpeedUnit.GBPS -> safeMbps / 1000.0
         }
+    }
+
+    /**
+     * Formats decimal Mbps according to the active display unit with appropriate precision.
+     */
+    fun formatSpeedForUnit(mbps: Double, unit: SpeedUnit): String {
+        val converted = convertMbpsForUnit(mbps, unit)
+        return when (unit) {
+            SpeedUnit.GBPS -> String.format(Locale.US, "%.2f", converted)
+            SpeedUnit.MBPS, SpeedUnit.MB_PER_SEC -> String.format(Locale.US, "%.1f", converted)
+        }
+    }
+
+    fun unitShortLabel(unit: SpeedUnit): String = when (unit) {
+        SpeedUnit.MBPS -> "Mbps"
+        SpeedUnit.MB_PER_SEC -> "MB/s"
+        SpeedUnit.GBPS -> "Gbps"
     }
 
     /**
@@ -85,6 +106,81 @@ object SpeedMath {
         } else {
             (sorted[mid - 1] + sorted[mid]) / 2.0
         }
+    }
+
+    /**
+     * Computes an interpolated percentile (e.g., 50.0, 95.0, 99.0) across finite non-negative values.
+     */
+    fun calculatePercentile(values: List<Double>, percentile: Double): Double? {
+        val sorted = values.filter { it.isFinite() && it >= 0.0 }.sorted()
+        if (sorted.isEmpty()) return null
+        if (sorted.size == 1) return sorted.first()
+        val p = percentile.coerceIn(0.0, 100.0) / 100.0
+        val index = p * (sorted.size - 1)
+        val lower = floor(index).toInt().coerceIn(0, sorted.lastIndex)
+        val upper = ceil(index).toInt().coerceIn(0, sorted.lastIndex)
+        if (lower == upper) return sorted[lower]
+        val fraction = index - lower
+        return sorted[lower] + (sorted[upper] - sorted[lower]) * fraction
+    }
+
+    /**
+     * Computes Voice/Video Call Quality Mean Opinion Score (MOS, 1.0–4.5) using the
+     * ITU-T G.107 E-Model R-Factor approximation from RTT latency, jitter, and packet loss %.
+     */
+    fun calculateMosScore(
+        latencyMs: Double,
+        jitterMs: Double,
+        packetLossPercent: Double = 0.0
+    ): Double {
+        val safeRtt = if (latencyMs.isFinite()) latencyMs.coerceAtLeast(0.0) else 0.0
+        val safeJitter = if (jitterMs.isFinite()) jitterMs.coerceAtLeast(0.0) else 0.0
+        val safeLoss = if (packetLossPercent.isFinite()) packetLossPercent.coerceIn(0.0, 100.0) else 0.0
+
+        val effectiveLatency = (safeRtt / 2.0) + (safeJitter * 2.0) + 10.0
+        val delayImpairment = if (effectiveLatency < 160.0) {
+            effectiveLatency / 40.0
+        } else {
+            (effectiveLatency - 120.0) / 10.0
+        }
+        val lossImpairment = safeLoss * 2.5
+        val rFactor = (93.2 - delayImpairment - lossImpairment).coerceIn(0.0, 100.0)
+        if (rFactor <= 0.0) return 1.0
+        val mos = 1.0 + (0.035 * rFactor) + (rFactor * (rFactor - 60.0) * (100.0 - rFactor) * 7e-6)
+        return mos.coerceIn(1.0, 4.5)
+    }
+
+    /**
+     * Returns true when an IPv4 address falls inside the RFC 6598 Carrier-Grade NAT
+     * shared address space (100.64.0.0/10: 100.64.0.0 – 100.127.255.255).
+     */
+    fun isCgnatIpv4(ip: String?): Boolean {
+        val octets = parseIpv4Octets(ip) ?: return false
+        return octets[0] == 100 && octets[1] in 64..127
+    }
+
+    /**
+     * Returns true when an IPv4 address falls inside RFC 1918 private LAN space
+     * (10.0.0.0/8, 172.16.0.0/12, or 192.168.0.0/16).
+     */
+    fun isPrivateRfc1918Ipv4(ip: String?): Boolean {
+        val octets = parseIpv4Octets(ip) ?: return false
+        return octets[0] == 10 ||
+            (octets[0] == 172 && octets[1] in 16..31) ||
+            (octets[0] == 192 && octets[1] == 168)
+    }
+
+    private fun parseIpv4Octets(ip: String?): IntArray? {
+        if (ip.isNullOrBlank()) return null
+        val parts = ip.trim().split('.')
+        if (parts.size != 4) return null
+        val out = IntArray(4)
+        for (i in 0 until 4) {
+            val v = parts[i].toIntOrNull() ?: return null
+            if (v !in 0..255) return null
+            out[i] = v
+        }
+        return out
     }
 
     /**

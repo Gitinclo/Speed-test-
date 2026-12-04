@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
 
 @Serializable
 data class SpeedTestExportPayload(
-    val schemaVersion: String = "1.0",
+    val schemaVersion: String = "1.1",
     val generator: String = "PulseNet Android",
     val exportedAtIso: String,
     val measuredAtIso: String,
@@ -49,11 +49,22 @@ data class SpeedTestExportPayload(
     val uploadMbps: Double,
     val downloadMBPerSec: Double,
     val uploadMBPerSec: Double,
+    val downloadGbps: Double = 0.0,
+    val uploadGbps: Double = 0.0,
+    val singleStreamDownloadMbps: Double? = null,
+    val p50DownloadMbps: Double? = null,
+    val p95DownloadMbps: Double? = null,
+    val p99DownloadMbps: Double? = null,
+    val peakDownloadMbps: Double? = null,
     val pingMs: Double,
     val jitterMs: Double,
+    val rfc3550JitterMs: Double? = null,
+    val packetLossPercent: Double? = null,
     val loadedDownloadPingMs: Double? = null,
     val loadedUploadPingMs: Double? = null,
     val bufferbloatGrade: String? = null,
+    val mosScore: Double? = null,
+    val httpProtocol: String? = null,
     val bytesTransferred: Long,
     val parallelStreams: Int,
     val durationSeconds: Int,
@@ -89,7 +100,7 @@ object SpeedTestShareExporter {
             exportedAtIso = isoFormat.format(Date()),
             measuredAtIso = isoFormat.format(Date(record.timestampMillis)),
             timestampMillis = record.timestampMillis,
-            displayUnit = if (unit == SpeedUnit.MBPS) "Mbps" else "MB/s",
+            displayUnit = SpeedMath.unitShortLabel(unit),
             testMode = testMode.displayName,
             serverRegion = "${serverRegion.displayName} (${serverRegion.code})",
             networkType = record.networkType,
@@ -101,11 +112,22 @@ object SpeedTestShareExporter {
             uploadMbps = round2(record.uploadMbps),
             downloadMBPerSec = round2(SpeedMath.convertMbpsForUnit(record.downloadMbps, SpeedUnit.MB_PER_SEC)),
             uploadMBPerSec = round2(SpeedMath.convertMbpsForUnit(record.uploadMbps, SpeedUnit.MB_PER_SEC)),
+            downloadGbps = round3(SpeedMath.convertMbpsForUnit(record.downloadMbps, SpeedUnit.GBPS)),
+            uploadGbps = round3(SpeedMath.convertMbpsForUnit(record.uploadMbps, SpeedUnit.GBPS)),
+            singleStreamDownloadMbps = record.singleStreamDownloadMbps?.let { round2(it) },
+            p50DownloadMbps = record.p50DownloadMbps?.let { round2(it) },
+            p95DownloadMbps = record.p95DownloadMbps?.let { round2(it) },
+            p99DownloadMbps = record.p99DownloadMbps?.let { round2(it) },
+            peakDownloadMbps = record.peakDownloadMbps?.let { round2(it) },
             pingMs = round2(record.pingMs),
             jitterMs = round2(record.jitterMs),
+            rfc3550JitterMs = record.rfc3550JitterMs?.let { round2(it) },
+            packetLossPercent = record.packetLossPercent?.let { round2(it) },
             loadedDownloadPingMs = record.loadedDownloadPingMs?.let { round2(it) },
             loadedUploadPingMs = record.loadedUploadPingMs?.let { round2(it) },
             bufferbloatGrade = record.bufferbloatGrade?.code,
+            mosScore = record.mosScore?.let { round2(it) },
+            httpProtocol = record.httpProtocol,
             bytesTransferred = record.bytesTransferred,
             parallelStreams = record.parallelStreams,
             durationSeconds = record.durationSeconds,
@@ -114,6 +136,105 @@ object SpeedTestShareExporter {
         )
         return prettyJson.encodeToString(payload)
     }
+
+    fun buildSingleRecordCsv(
+        record: SpeedTestRecord,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): String = buildHistoryCsv(
+        records = listOf(record),
+        serverRegionLabel = "${serverRegion.displayName} (${serverRegion.code})",
+        testModeLabel = testMode.displayName
+    )
+
+    fun buildHistoryCsv(
+        records: List<SpeedTestRecord>,
+        serverRegionLabel: String = "",
+        testModeLabel: String = ""
+    ): String {
+        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val header = listOf(
+            "measured_at_iso",
+            "timestamp_ms",
+            "network_type",
+            "wifi_ssid",
+            "isp_name",
+            "server_host",
+            "edge_colo",
+            "server_region",
+            "test_mode",
+            "http_protocol",
+            "download_mbps",
+            "upload_mbps",
+            "single_stream_download_mbps",
+            "p50_download_mbps",
+            "p95_download_mbps",
+            "p99_download_mbps",
+            "peak_download_mbps",
+            "ping_ms",
+            "jitter_ms",
+            "rfc3550_jitter_ms",
+            "packet_loss_pct",
+            "loaded_download_ping_ms",
+            "loaded_upload_ping_ms",
+            "bufferbloat_grade",
+            "mos_score",
+            "bytes_transferred",
+            "parallel_streams",
+            "duration_seconds",
+            "is_background_check",
+            "capped_by_data_limit"
+        ).joinToString(",")
+
+        val sb = StringBuilder(header).append('\n')
+        records.forEach { rec ->
+            val cols = listOf(
+                isoFormat.format(Date(rec.timestampMillis)),
+                rec.timestampMillis.toString(),
+                rec.networkType,
+                rec.wifiSsid.orEmpty(),
+                rec.ispName,
+                rec.serverHost,
+                rec.edgeColo.orEmpty(),
+                serverRegionLabel,
+                testModeLabel,
+                rec.httpProtocol.orEmpty(),
+                fmtOpt(rec.downloadMbps),
+                fmtOpt(rec.uploadMbps),
+                fmtOpt(rec.singleStreamDownloadMbps),
+                fmtOpt(rec.p50DownloadMbps),
+                fmtOpt(rec.p95DownloadMbps),
+                fmtOpt(rec.p99DownloadMbps),
+                fmtOpt(rec.peakDownloadMbps),
+                fmtOpt(rec.pingMs),
+                fmtOpt(rec.jitterMs),
+                fmtOpt(rec.rfc3550JitterMs),
+                fmtOpt(rec.packetLossPercent),
+                fmtOpt(rec.loadedDownloadPingMs),
+                fmtOpt(rec.loadedUploadPingMs),
+                rec.bufferbloatGrade?.code.orEmpty(),
+                fmtOpt(rec.mosScore),
+                rec.bytesTransferred.toString(),
+                rec.parallelStreams.toString(),
+                rec.durationSeconds.toString(),
+                rec.isBackgroundCheck.toString(),
+                rec.cappedByDataLimit.toString()
+            )
+            sb.append(cols.joinToString(",") { escapeCsvField(it) }).append('\n')
+        }
+        return sb.toString()
+    }
+
+    internal fun escapeCsvField(raw: String): String {
+        val needsQuotes = raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')
+        if (!needsQuotes) return raw
+        return "\"${raw.replace("\"", "\"\"")}\""
+    }
+
+    private fun fmtOpt(value: Double?): String =
+        value?.takeIf { it.isFinite() }?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
 
     fun renderSummaryBitmap(
         record: SpeedTestRecord,
@@ -200,11 +321,9 @@ object SpeedTestShareExporter {
         canvas.drawText(pillText, pillRect.left + 24f, pillRect.top + 38f, pillTextPaint)
 
         // 4. Primary Download & Upload Hero Boxes
-        val unitLabel = if (unit == SpeedUnit.MBPS) "Mbps" else "MB/s"
-        val downDisplay = SpeedMath.convertMbpsForUnit(record.downloadMbps, unit)
-        val upDisplay = SpeedMath.convertMbpsForUnit(record.uploadMbps, unit)
-        val downStr = String.format(Locale.US, "%.1f", downDisplay)
-        val upStr = String.format(Locale.US, "%.1f", upDisplay)
+        val unitLabel = SpeedMath.unitShortLabel(unit)
+        val downStr = SpeedMath.formatSpeedForUnit(record.downloadMbps, unit)
+        val upStr = SpeedMath.formatSpeedForUnit(record.uploadMbps, unit)
 
         val heroTop = 250f
         val heroHeight = 310f
@@ -495,6 +614,28 @@ object SpeedTestShareExporter {
         return file
     }
 
+    fun writeCsvFile(
+        context: Context,
+        record: SpeedTestRecord,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): File {
+        val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
+        val file = File(dir, "pulsenet_report_${record.timestampMillis}.csv")
+        file.writeText(buildSingleRecordCsv(record, serverRegion, testMode), Charsets.UTF_8)
+        return file
+    }
+
+    fun writeHistoryCsvFile(
+        context: Context,
+        records: List<SpeedTestRecord>
+    ): File {
+        val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
+        val file = File(dir, "pulsenet_history_${System.currentTimeMillis()}.csv")
+        file.writeText(buildHistoryCsv(records), Charsets.UTF_8)
+        return file
+    }
+
     fun buildShareChooserIntent(
         context: Context,
         file: File,
@@ -507,17 +648,9 @@ object SpeedTestShareExporter {
             "${context.packageName}.fileprovider",
             file
         )
-        val unitLabel = if (unit == SpeedUnit.MBPS) "Mbps" else "MB/s"
-        val down = String.format(
-            Locale.US,
-            "%.1f",
-            SpeedMath.convertMbpsForUnit(record.downloadMbps, unit)
-        )
-        val up = String.format(
-            Locale.US,
-            "%.1f",
-            SpeedMath.convertMbpsForUnit(record.uploadMbps, unit)
-        )
+        val unitLabel = SpeedMath.unitShortLabel(unit)
+        val down = SpeedMath.formatSpeedForUnit(record.downloadMbps, unit)
+        val up = SpeedMath.formatSpeedForUnit(record.uploadMbps, unit)
         val ping = String.format(Locale.US, "%.1f", record.pingMs)
         val summaryLine = "PulseNet Speed Test: ↓ $down $unitLabel | ↑ $up $unitLabel | Ping $ping ms (${record.ispName})"
 
@@ -578,5 +711,56 @@ object SpeedTestShareExporter {
         }
     }
 
+    suspend fun shareAsCsv(
+        context: Context,
+        record: SpeedTestRecord,
+        unit: SpeedUnit,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): Result<Unit> = runCatching {
+        val file = withContext(Dispatchers.IO) {
+            writeCsvFile(context, record, serverRegion, testMode)
+        }
+        val chooser = buildShareChooserIntent(
+            context = context,
+            file = file,
+            mimeType = "text/csv",
+            record = record,
+            unit = unit
+        )
+        withContext(Dispatchers.Main) {
+            context.startActivity(chooser)
+        }
+    }
+
+    suspend fun shareHistoryAsCsv(
+        context: Context,
+        records: List<SpeedTestRecord>
+    ): Result<Unit> = runCatching {
+        val file = withContext(Dispatchers.IO) {
+            writeHistoryCsvFile(context, records)
+        }
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "PulseNet Speed Test History (${records.size} tests)")
+            putExtra(Intent.EXTRA_TEXT, "PulseNet CSV export containing ${records.size} speed test records.")
+            clipData = ClipData.newRawUri("PulseNet History CSV", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Export History CSV").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        withContext(Dispatchers.Main) {
+            context.startActivity(chooser)
+        }
+    }
+
     private fun round2(value: Double): Double = (value * 100.0).roundToInt() / 100.0
+    private fun round3(value: Double): Double = (value * 1000.0).roundToInt() / 1000.0
 }

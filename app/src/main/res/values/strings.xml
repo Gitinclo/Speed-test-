@@ -3,13 +3,15 @@
 
     <!-- Navigation -->
     <string name="nav_test">Test</string>
+    <string name="nav_diagnostics">Diagnostics</string>
     <string name="nav_history">History</string>
     <string name="nav_settings">Settings</string>
 
     <!-- Header & Units -->
     <string name="unit_mbps">Mbps</string>
     <string name="unit_mb_per_sec">MB/s</string>
-    <string name="cd_toggle_speed_unit">Toggle speed display unit between Mbps and MB/s</string>
+    <string name="unit_gbps">Gbps</string>
+    <string name="cd_toggle_speed_unit">Cycle speed display unit between Mbps, MB/s, and Gbps</string>
 
     <!-- Network Context -->
     <string name="network_wifi">Wi-Fi</string>
@@ -32,6 +34,7 @@
     <string name="phase_resolving">LOCATING EDGE</string>
     <string name="phase_ping">PING &amp; JITTER</string>
     <string name="phase_download">DOWNLOAD</string>
+    <string name="phase_single_stream">1-STREAM CHECK</string>
     <string name="phase_upload">UPLOAD</string>
     <string name="phase_complete">COMPLETE</string>
     <string name="phase_aborted">INTERRUPTED</string>
@@ -198,4 +201,35 @@
     <string name="desc_save_history">Turn off for private one-off speed checks that are not written to device storage.</string>
     <string name="privacy_disclosure_local">Stored on-device only (when enabled): timestamps, speeds, idle/loaded latency, bufferbloat grade, ISP/ASN, edge PoP, and Wi-Fi SSID (if granted).</string>
     <string name="privacy_disclosure_network">Sent during a test: HTTP requests and your public IP are visible to the selected speed test server (Cloudflare Edge or your custom URL). Zero third-party analytics or ad SDKs.</string>
+
+    <!-- 2027 Pro: CSV Export & Protocol / Single-Stream Controls -->
+    <string name="share_option_csv_title">Spreadsheet Data (CSV)</string>
+    <string name="share_option_csv_desc">RFC 4180 CSV with percentiles, MOS score, RFC 3550 jitter &amp; protocol metadata.</string>
+    <string name="cd_export_history_csv">Export speed test history as CSV</string>
+    <string name="label_http_protocol">HTTP Transport Protocol</string>
+    <string name="desc_http_protocol">Compare multiplexed HTTP/2 against dedicated HTTP/1.1 TCP streams.</string>
+    <string name="label_single_stream_check">Single-Stream Truth Check</string>
+    <string name="desc_single_stream_check">Runs a fast 4s 1-connection download pass to compare real-world single-flow speed vs. multi-stream peak.</string>
+
+    <!-- 2027 Pro: App Readiness & Measurement Truth Cards -->
+    <string name="readiness_card_title">APPLICATION READINESS (LAYER-7 QoE)</string>
+    <string name="truth_card_title">MEASUREMENT TRUTH &amp; PERCENTILES</string>
+    <string name="action_open_diagnostics">Deep Network Diagnostics</string>
+    <string name="label_single_vs_multi">1-Stream vs. Multi-Stream</string>
+    <string name="label_rfc3550_jitter">RFC 3550 Jitter</string>
+    <string name="label_packet_loss">Packet Loss</string>
+    <string name="label_protocol">Protocol</string>
+
+    <!-- 2027 Pro: Diagnostics Screen -->
+    <string name="diagnostics_title">Network Diagnostics</string>
+    <string name="diagnostics_subtitle">Isolate LAN vs. WAN bottlenecks, inspect IPv4/IPv6 dual-stack &amp; CGNAT, and compare global edge peering latency.</string>
+    <string name="action_run_all_diagnostics">Run All Diagnostics</string>
+    <string name="action_cancel_diagnostics">Cancel Probes</string>
+    <string name="action_run_probe">Run Probe</string>
+    <string name="diag_lan_wan_title">LAN vs. WAN Bottleneck Isolation</string>
+    <string name="diag_lan_wan_idle">Measures your router gateway RTT against WAN edge latency plus Wi-Fi band, RSSI, and PHY link rate.</string>
+    <string name="diag_dual_stack_title">IPv4 vs. IPv6 Dual-Stack &amp; CGNAT</string>
+    <string name="diag_dual_stack_idle">Probes IPv4 and IPv6 sockets independently and checks whether your ISP places you behind Carrier-Grade NAT (100.64/10).</string>
+    <string name="diag_multi_region_title">Multi-Region Edge Latency Comparison</string>
+    <string name="diag_multi_region_idle">Benchmarks RTT across Auto, US East, Europe, Asia South, and Asia Pacific PoPs to expose routing &amp; peering overhead.</string>
 </resources>

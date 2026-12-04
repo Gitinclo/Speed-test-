@@ -10,9 +10,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Troubleshoot
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Troubleshoot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -44,6 +46,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.AppContainer
 import com.example.R
 import com.example.ui.navigation.PulseNetRoute
+import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TestDashboardScreen
@@ -53,6 +56,7 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SurfaceBase
+import com.example.ui.viewmodel.DiagnosticsViewModel
 import com.example.ui.viewmodel.HistoryViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.SpeedTestViewModel
@@ -90,6 +94,13 @@ fun PulseNetApp(
             monitorScheduler = appContainer.backgroundMonitorScheduler
         )
     )
+    val diagnosticsViewModel: DiagnosticsViewModel = viewModel(
+        factory = DiagnosticsViewModel.factory(
+            diagnosticsEngine = appContainer.networkDiagnosticsEngine,
+            settingsRepository = appContainer.settingsRepository,
+            historyRepository = appContainer.historyRepository
+        )
+    )
     val settingsViewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(
             settingsRepository = appContainer.settingsRepository,
@@ -107,6 +118,13 @@ fun PulseNetApp(
                 selectedIcon = Icons.Rounded.Speed,
                 unselectedIcon = Icons.Outlined.Speed,
                 testTag = "nav_tab_test"
+            ),
+            NavDestinationItem(
+                route = PulseNetRoute.Diagnostics,
+                labelRes = R.string.nav_diagnostics,
+                selectedIcon = Icons.Rounded.Troubleshoot,
+                unselectedIcon = Icons.Outlined.Troubleshoot,
+                testTag = "nav_tab_diagnostics"
             ),
             NavDestinationItem(
                 route = PulseNetRoute.History,
@@ -250,7 +268,31 @@ fun PulseNetApp(
                             },
                             onUpdateExtendedProfile = { region, mode, capMb, saveHistory ->
                                 speedTestViewModel.updateTestProfile(region, mode, capMb, saveHistory)
-                            }
+                            },
+                            onUpdateProProfile = { region, mode, capMb, saveHistory, proto, singleStream ->
+                                speedTestViewModel.updateTestProfile(
+                                    region = region,
+                                    mode = mode,
+                                    dataCapMb = capMb,
+                                    saveHistoryEnabled = saveHistory,
+                                    httpProtocolPreference = proto,
+                                    singleStreamComparisonEnabled = singleStream
+                                )
+                            },
+                            onNavigateToDiagnostics = { navigateToTab(PulseNetRoute.Diagnostics) }
+                        )
+                    }
+
+                    composable<PulseNetRoute.Diagnostics> {
+                        val diagState by diagnosticsViewModel.uiState.collectAsStateWithLifecycle()
+
+                        DiagnosticsScreen(
+                            uiState = diagState,
+                            onRunAll = diagnosticsViewModel::runAllDiagnostics,
+                            onCancelAll = diagnosticsViewModel::cancelAll,
+                            onRunLanWan = diagnosticsViewModel::runLanWanDiagnostic,
+                            onRunDualStack = diagnosticsViewModel::runDualStackDiagnostic,
+                            onRunMultiRegion = diagnosticsViewModel::runMultiRegionDiagnostic
                         )
                     }
 
@@ -291,8 +333,20 @@ fun PulseNetApp(
                             },
                             onSetDataCapMb = settingsViewModel::setDataCapMb,
                             onSetSaveHistoryEnabled = settingsViewModel::setSaveHistoryEnabled,
+                            onSetHttpProtocolPreference = settingsViewModel::setHttpProtocolPreference,
+                            onSetSingleStreamComparisonEnabled = settingsViewModel::setSingleStreamComparisonEnabled,
                             onUpdateExtendedProfile = { region, mode, capMb, saveHistory ->
                                 settingsViewModel.updateTestProfile(region, mode, capMb, saveHistory)
+                            },
+                            onUpdateProProfile = { region, mode, capMb, saveHistory, proto, singleStream ->
+                                settingsViewModel.updateTestProfile(
+                                    region = region,
+                                    mode = mode,
+                                    dataCapMb = capMb,
+                                    saveHistoryEnabled = saveHistory,
+                                    httpProtocolPreference = proto,
+                                    singleStreamComparisonEnabled = singleStream
+                                )
                             }
                         )
                     }

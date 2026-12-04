@@ -2,7 +2,25 @@ package com.example.domain.model
 
 enum class SpeedUnit {
     MBPS,
-    MB_PER_SEC
+    MB_PER_SEC,
+    GBPS
+}
+
+enum class HttpProtocolPreference(
+    val displayName: String,
+    val shortLabel: String,
+    val description: String
+) {
+    AUTO_HTTP2(
+        displayName = "Auto (HTTP/2)",
+        shortLabel = "HTTP/2",
+        description = "Multiplexed HTTP/2 with automatic HTTP/1.1 fallback"
+    ),
+    FORCE_HTTP1_1(
+        displayName = "Force HTTP/1.1",
+        shortLabel = "HTTP/1.1",
+        description = "Dedicated parallel TCP streams without HTTP/2 muxing"
+    )
 }
 
 enum class BackendMode {
@@ -135,6 +153,8 @@ data class UserSettings(
     val testDurationSeconds: Int = 12,
     val dataCapMb: Int = 0, // 0 = Unlimited
     val saveHistoryEnabled: Boolean = true,
+    val httpProtocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
+    val singleStreamComparisonEnabled: Boolean = false,
     val monitorIntervalHours: Int = 0,
     val wifiOnlyBackground: Boolean = true,
     val notifyOnSlowSpeed: Boolean = false,
@@ -233,7 +253,16 @@ data class SpeedTestRecord(
     val parallelStreams: Int,
     val durationSeconds: Int,
     val isBackgroundCheck: Boolean,
-    val cappedByDataLimit: Boolean = false
+    val cappedByDataLimit: Boolean = false,
+    val singleStreamDownloadMbps: Double? = null,
+    val p50DownloadMbps: Double? = null,
+    val p95DownloadMbps: Double? = null,
+    val p99DownloadMbps: Double? = null,
+    val peakDownloadMbps: Double? = null,
+    val rfc3550JitterMs: Double? = null,
+    val packetLossPercent: Double? = null,
+    val httpProtocol: String? = null,
+    val mosScore: Double? = null
 )
 
 sealed interface SpeedTestUiState {
@@ -277,7 +306,8 @@ sealed interface SpeedTestUiState {
         val loadedPingMs: Double? = null,
         val samples: List<SpeedSample>,
         val bytesTransferred: Long,
-        val isWarmUp: Boolean
+        val isWarmUp: Boolean,
+        val isSingleStreamPhase: Boolean = false
     ) : SpeedTestUiState
 
     data class TestingUpload(

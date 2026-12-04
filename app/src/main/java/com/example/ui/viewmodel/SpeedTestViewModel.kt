@@ -11,6 +11,7 @@ import com.example.data.network.NetworkSwitchSignal
 import com.example.data.network.SpeedTestEngine
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.EdgeMetadata
+import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.NetworkEnvironment
 import com.example.domain.model.NetworkTransport
 import com.example.domain.model.ServerRegion
@@ -115,14 +116,18 @@ class SpeedTestViewModel(
         region: ServerRegion,
         mode: TestMode,
         dataCapMb: Int? = null,
-        saveHistoryEnabled: Boolean? = null
+        saveHistoryEnabled: Boolean? = null,
+        httpProtocolPreference: HttpProtocolPreference? = null,
+        singleStreamComparisonEnabled: Boolean? = null
     ) {
         viewModelScope.launch {
             settingsRepository.updateTestProfile(
                 region = region,
                 mode = mode,
                 dataCapMb = dataCapMb,
-                saveHistoryEnabled = saveHistoryEnabled
+                saveHistoryEnabled = saveHistoryEnabled,
+                httpProtocolPreference = httpProtocolPreference,
+                singleStreamComparisonEnabled = singleStreamComparisonEnabled
             )
             if (!_uiState.value.isRunning) {
                 refreshNetworkContext()
@@ -235,7 +240,7 @@ class SpeedTestViewModel(
                         ?.let { it.toLong() * 1_000_000L }
                     val downloadCapBytes = totalCapBytes?.let { (it * 60L) / 100L }
 
-                    // Phase 1: Ping & Jitter (10 probes in Quick mode, 20 in Thorough mode; slowest outlier trimmed)
+                    // Phase 1: Ping, Jitter, RFC 3550 Jitter & Packet Loss
                     _uiState.value = SpeedTestUiState.TestingPing(
                         networkEnv = initialEnv,
                         edgeMetadata = meta,
@@ -245,7 +250,7 @@ class SpeedTestViewModel(
                         currentPingMs = null,
                         currentJitterMs = null
                     )
-                    val (pingMs, jitterMs) = engine.measurePingAndJitter(
+                    val latencyReport = engine.measureLatencyReport(
                         pingUrl = endpoints.pingUrl,
                         probeCount = pingProbes
                     ) { update ->
@@ -259,6 +264,10 @@ class SpeedTestViewModel(
                             currentJitterMs = update.currentJitterMs
                         )
                     }
+                    val pingMs = latencyReport.stats.pingMs
+                    val jitterMs = latencyReport.stats.jitterMs
+                    val rfc3550JitterMs = latencyReport.stats.rfc3550JitterMs
+                    val packetLossPercent = latencyReport.stats.packetLossPercent
 
                     // Phase 2: Parallel Download + Concurrent Loaded Latency Probe (Bufferbloat)
                     _uiState.value = SpeedTestUiState.TestingDownload(
@@ -271,7 +280,8 @@ class SpeedTestViewModel(
                         loadedPingMs = null,
                         samples = emptyList(),
                         bytesTransferred = 0L,
-                        isWarmUp = true
+                        isWarmUp = true,
+                        isSingleStreamPhase = false
                     )
                     val downloadOutcome = engine.measureDownload(
                         downloadUrl = endpoints.downloadUrl,
@@ -279,7 +289,8 @@ class SpeedTestViewModel(
                         durationSeconds = activeSettings.testDurationSeconds,
                         warmUpMillis = warmUpMs,
                         loadedPingUrl = endpoints.pingUrl,
-                        maxBytes = downloadCapBytes
+                        maxBytes = downloadCapBytes,
+                        protocolPreference = activeSettings.httpProtocolPreference
                     ) { update ->
                         _uiState.value = SpeedTestUiState.TestingDownload(
                             networkEnv = initialEnv,
@@ -291,13 +302,52 @@ class SpeedTestViewModel(
                             loadedPingMs = update.loadedLatencyMs,
                             samples = update.samples,
                             bytesTransferred = update.bytesTransferred,
-                            isWarmUp = update.isWarmUp
+                            isWarmUp = update.isWarmUp,
+                            isSingleStreamPhase = false
                         )
+                    }
+
+                    // Optional Phase 2b: Single-Stream Download Comparison (real-world 1-flow truth)
+                    var singleStreamMbps: Double? = null
+                    var singleStreamBytes = 0L
+                    val canRunSingleStream = activeSettings.singleStreamComparisonEnabled &&
+                        !downloadOutcome.cappedByDataLimit
+                    if (canRunSingleStream) {
+                        val singleCap = totalCapBytes?.let { cap ->
+                            ((cap - downloadOutcome.totalBytes) / 3L).coerceAtLeast(2_000_000L)
+                        }
+                        val singleOutcome = runCatching {
+                            engine.measureSingleStreamDownload(
+                                downloadUrl = endpoints.downloadUrl,
+                                durationSeconds = 4,
+                                warmUpMillis = 800L,
+                                maxBytes = singleCap,
+                                protocolPreference = activeSettings.httpProtocolPreference
+                            ) { update ->
+                                _uiState.value = SpeedTestUiState.TestingDownload(
+                                    networkEnv = initialEnv,
+                                    edgeMetadata = meta,
+                                    progress = update.progress,
+                                    liveSpeedMbps = update.liveMbps,
+                                    pingMs = pingMs,
+                                    jitterMs = jitterMs,
+                                    loadedPingMs = downloadOutcome.loadedLatencyMs,
+                                    samples = downloadOutcome.samples,
+                                    bytesTransferred = downloadOutcome.totalBytes + update.bytesTransferred,
+                                    isWarmUp = update.isWarmUp,
+                                    isSingleStreamPhase = true
+                                )
+                            }
+                        }.getOrNull()
+                        if (singleOutcome != null) {
+                            singleStreamMbps = singleOutcome.steadyStateMbps
+                            singleStreamBytes = singleOutcome.totalBytes
+                        }
                     }
 
                     // Phase 3: Parallel Upload + Concurrent Loaded Latency Probe (Bufferbloat)
                     val uploadCapBytes = totalCapBytes?.let { cap ->
-                        (cap - downloadOutcome.totalBytes).coerceAtLeast(2_000_000L)
+                        (cap - downloadOutcome.totalBytes - singleStreamBytes).coerceAtLeast(2_000_000L)
                     }
                     _uiState.value = SpeedTestUiState.TestingUpload(
                         networkEnv = initialEnv,
@@ -320,7 +370,8 @@ class SpeedTestViewModel(
                         durationSeconds = activeSettings.testDurationSeconds,
                         warmUpMillis = warmUpMs,
                         loadedPingUrl = endpoints.pingUrl,
-                        maxBytes = uploadCapBytes
+                        maxBytes = uploadCapBytes,
+                        protocolPreference = activeSettings.httpProtocolPreference
                     ) { update ->
                         _uiState.value = SpeedTestUiState.TestingUpload(
                             networkEnv = initialEnv,
@@ -339,10 +390,28 @@ class SpeedTestViewModel(
                         )
                     }
 
+                    val steadyDownloadValues = downloadOutcome.samples
+                        .filter { !it.isWarmUp && it.mbps.isFinite() && it.mbps > 0.0 }
+                        .map { it.mbps }
+                        .ifEmpty {
+                            downloadOutcome.samples
+                                .filter { it.mbps.isFinite() && it.mbps > 0.0 }
+                                .map { it.mbps }
+                        }
+                    val p50Download = SpeedMath.calculatePercentile(steadyDownloadValues, 50.0)
+                    val p95Download = SpeedMath.calculatePercentile(steadyDownloadValues, 95.0)
+                    val p99Download = SpeedMath.calculatePercentile(steadyDownloadValues, 99.0)
+                    val peakDownload = steadyDownloadValues.maxOrNull()
+
                     val bufferbloatGrade = SpeedMath.computeBufferbloatGrade(
                         idlePingMs = pingMs,
                         loadedDownloadPingMs = downloadOutcome.loadedLatencyMs,
                         loadedUploadPingMs = uploadOutcome.loadedLatencyMs
+                    )
+                    val mosScore = SpeedMath.calculateMosScore(
+                        latencyMs = pingMs,
+                        jitterMs = rfc3550JitterMs,
+                        packetLossPercent = packetLossPercent
                     )
                     val record = SpeedTestRecord(
                         timestampMillis = System.currentTimeMillis(),
@@ -358,11 +427,20 @@ class SpeedTestViewModel(
                         bufferbloatGrade = bufferbloatGrade,
                         downloadMbps = downloadOutcome.steadyStateMbps,
                         uploadMbps = uploadOutcome.steadyStateMbps,
-                        bytesTransferred = downloadOutcome.totalBytes + uploadOutcome.totalBytes,
+                        bytesTransferred = downloadOutcome.totalBytes + singleStreamBytes + uploadOutcome.totalBytes,
                         parallelStreams = activeSettings.parallelStreams,
                         durationSeconds = activeSettings.testDurationSeconds,
                         isBackgroundCheck = false,
-                        cappedByDataLimit = downloadOutcome.cappedByDataLimit || uploadOutcome.cappedByDataLimit
+                        cappedByDataLimit = downloadOutcome.cappedByDataLimit || uploadOutcome.cappedByDataLimit,
+                        singleStreamDownloadMbps = singleStreamMbps,
+                        p50DownloadMbps = p50Download,
+                        p95DownloadMbps = p95Download,
+                        p99DownloadMbps = p99Download,
+                        peakDownloadMbps = peakDownload,
+                        rfc3550JitterMs = rfc3550JitterMs,
+                        packetLossPercent = packetLossPercent,
+                        httpProtocol = downloadOutcome.negotiatedProtocol,
+                        mosScore = mosScore
                     )
                     val savedId = if (activeSettings.saveHistoryEnabled) {
                         historyRepository.saveRecord(record)

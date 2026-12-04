@@ -76,10 +76,10 @@ fun UnitTogglePill(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val label = if (speedUnit == SpeedUnit.MBPS) {
-        stringResource(R.string.unit_mbps)
-    } else {
-        stringResource(R.string.unit_mb_per_sec)
+    val label = when (speedUnit) {
+        SpeedUnit.MBPS -> stringResource(R.string.unit_mbps)
+        SpeedUnit.MB_PER_SEC -> stringResource(R.string.unit_mb_per_sec)
+        SpeedUnit.GBPS -> stringResource(R.string.unit_gbps)
     }
     val cd = stringResource(R.string.cd_toggle_speed_unit)
     Surface(
@@ -413,10 +413,10 @@ fun MetricTriadRow(
     activePhase: Int, // 0=none, 1=ping, 2=down, 3=up
     modifier: Modifier = Modifier
 ) {
-    val speedUnitStr = if (unit == SpeedUnit.MBPS) {
-        stringResource(R.string.unit_mbps)
-    } else {
-        stringResource(R.string.unit_mb_per_sec)
+    val speedUnitStr = when (unit) {
+        SpeedUnit.MBPS -> stringResource(R.string.unit_mbps)
+        SpeedUnit.MB_PER_SEC -> stringResource(R.string.unit_mb_per_sec)
+        SpeedUnit.GBPS -> stringResource(R.string.unit_gbps)
     }
     val dash = stringResource(R.string.placeholder_dash)
 
@@ -426,11 +426,11 @@ fun MetricTriadRow(
     } ?: stringResource(R.string.unit_ms)
 
     val downText = downloadMbps?.let {
-        String.format(Locale.US, "%.1f", SpeedMath.convertMbpsForUnit(it, unit))
+        SpeedMath.formatSpeedForUnit(it, unit)
     } ?: dash
 
     val upText = uploadMbps?.let {
-        String.format(Locale.US, "%.1f", SpeedMath.convertMbpsForUnit(it, unit))
+        SpeedMath.formatSpeedForUnit(it, unit)
     } ?: dash
 
     Row(

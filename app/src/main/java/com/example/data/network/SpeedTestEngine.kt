@@ -2,6 +2,7 @@ package com.example.data.network
 
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.EdgeMetadata
+import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.UserSettings
@@ -101,6 +102,18 @@ class SpeedTestEngine(
 
     private val metaAdapter = moshi.adapter(CloudflareMetaDto::class.java)
 
+    private val http11Client: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .build()
+    }
+
+    internal fun clientForProtocol(preference: HttpProtocolPreference): OkHttpClient =
+        when (preference) {
+            HttpProtocolPreference.AUTO_HTTP2 -> okHttpClient
+            HttpProtocolPreference.FORCE_HTTP1_1 -> http11Client
+        }
+
     suspend fun fetchEdgeMetadata(settings: UserSettings): EdgeMetadata = withContext(Dispatchers.IO) {
         val endpoints = BackendEndpoints.resolve(settings)
         val metaUrl = endpoints.metaUrl
@@ -173,11 +186,11 @@ class SpeedTestEngine(
         }
     }
 
-    suspend fun measurePingAndJitter(
+    suspend fun measureLatencyReport(
         pingUrl: String,
         probeCount: Int = 10,
-        onProgress: (PingProgressUpdate) -> Unit
-    ): Pair<Double, Double> {
+        onProgress: (PingProgressUpdate) -> Unit = {}
+    ): LatencyReport {
         val safeTarget = probeCount.coerceIn(
             LatencyTrackerConfig.MIN_SAMPLE_SIZE,
             LatencyTrackerConfig.MAX_SAMPLE_SIZE
@@ -189,7 +202,7 @@ class SpeedTestEngine(
             intervalMillis = 50L,
             adaptiveSampling = true
         )
-        val report = latencyTracker.measureLatency(
+        return latencyTracker.measureLatency(
             endpoint = pingUrl,
             config = config
         ) { snapshot ->
@@ -206,6 +219,18 @@ class SpeedTestEngine(
                 )
             )
         }
+    }
+
+    suspend fun measurePingAndJitter(
+        pingUrl: String,
+        probeCount: Int = 10,
+        onProgress: (PingProgressUpdate) -> Unit
+    ): Pair<Double, Double> {
+        val report = measureLatencyReport(
+            pingUrl = pingUrl,
+            probeCount = probeCount,
+            onProgress = onProgress
+        )
         return report.stats.pingMs to report.stats.jitterMs
     }
 
@@ -218,7 +243,8 @@ class SpeedTestEngine(
         durationSeconds: Int = DEFAULT_DURATION_SECONDS,
         warmUpMillis: Long = DEFAULT_WARMUP_MS,
         loadedPingUrl: String? = null,
-        maxBytes: Long? = null
+        maxBytes: Long? = null,
+        protocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2
     ): Flow<TransferProgressUpdate> = channelFlow {
         measureDownload(
             downloadUrl = downloadUrl,
@@ -226,7 +252,8 @@ class SpeedTestEngine(
             durationSeconds = durationSeconds,
             warmUpMillis = warmUpMillis,
             loadedPingUrl = loadedPingUrl,
-            maxBytes = maxBytes
+            maxBytes = maxBytes,
+            protocolPreference = protocolPreference
         ) { update ->
             trySend(update)
         }
@@ -241,7 +268,8 @@ class SpeedTestEngine(
         durationSeconds: Int = DEFAULT_DURATION_SECONDS,
         warmUpMillis: Long = DEFAULT_WARMUP_MS,
         loadedPingUrl: String? = null,
-        maxBytes: Long? = null
+        maxBytes: Long? = null,
+        protocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2
     ): Flow<TransferProgressUpdate> = channelFlow {
         measureUpload(
             uploadUrl = uploadUrl,
@@ -249,11 +277,34 @@ class SpeedTestEngine(
             durationSeconds = durationSeconds,
             warmUpMillis = warmUpMillis,
             loadedPingUrl = loadedPingUrl,
-            maxBytes = maxBytes
+            maxBytes = maxBytes,
+            protocolPreference = protocolPreference
         ) { update ->
             trySend(update)
         }
     }
+
+    /**
+     * Fast single-TCP-flow download benchmark used to compare single-stream real-world
+     * throughput (e.g. file downloads, 4K streams) against saturated multi-stream capacity.
+     */
+    suspend fun measureSingleStreamDownload(
+        downloadUrl: String,
+        durationSeconds: Int = 4,
+        warmUpMillis: Long = 800L,
+        maxBytes: Long? = null,
+        protocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
+        onProgress: (TransferProgressUpdate) -> Unit = {}
+    ): TransferOutcome = measureDownload(
+        downloadUrl = downloadUrl,
+        parallelStreams = 1,
+        durationSeconds = durationSeconds,
+        warmUpMillis = warmUpMillis,
+        loadedPingUrl = null,
+        maxBytes = maxBytes,
+        protocolPreference = protocolPreference,
+        onProgress = onProgress
+    )
 
     suspend fun measureDownload(
         downloadUrl: String,
@@ -262,14 +313,22 @@ class SpeedTestEngine(
         warmUpMillis: Long = DEFAULT_WARMUP_MS,
         loadedPingUrl: String? = null,
         maxBytes: Long? = null,
+        protocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
         onProgress: (TransferProgressUpdate) -> Unit = {}
     ): TransferOutcome = withContext(Dispatchers.IO) {
+        val activeClient = clientForProtocol(protocolPreference)
         val streamCount = parallelStreams.coerceIn(1, MAX_PARALLEL_STREAMS)
         val totalDurationMs = durationSeconds.coerceAtLeast(1) * 1_000L
         val effectiveCap = maxBytes?.takeIf { it > 0L }
         val totalBytes = AtomicLong(0L)
         val capReached = AtomicBoolean(false)
-        val negotiatedProtocol = AtomicReference(Protocol.HTTP_2.toString())
+        val negotiatedProtocol = AtomicReference(
+            if (protocolPreference == HttpProtocolPreference.FORCE_HTTP1_1) {
+                Protocol.HTTP_1_1.toString()
+            } else {
+                Protocol.HTTP_2.toString()
+            }
+        )
         val latestLoadedLatency = AtomicReference<Double?>(null)
         val loadedSamples = Collections.synchronizedList(mutableListOf<Double>())
         val snapshots = mutableListOf<Pair<Long, Long>>()
@@ -314,7 +373,7 @@ class SpeedTestEngine(
                 async {
                     val scratch = ByteArray(32 * 1024)
                     while (isActive && withinBudget()) {
-                        val call = okHttpClient.newCall(noStoreGet(downloadUrl))
+                        val call = activeClient.newCall(noStoreGet(downloadUrl))
                         try {
                             executeCancellable(call) { response ->
                                 negotiatedProtocol.set(response.protocol.toString())
@@ -377,14 +436,22 @@ class SpeedTestEngine(
         warmUpMillis: Long = DEFAULT_WARMUP_MS,
         loadedPingUrl: String? = null,
         maxBytes: Long? = null,
+        protocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
         onProgress: (TransferProgressUpdate) -> Unit = {}
     ): TransferOutcome = withContext(Dispatchers.IO) {
+        val activeClient = clientForProtocol(protocolPreference)
         val streamCount = parallelStreams.coerceIn(1, MAX_PARALLEL_STREAMS)
         val totalDurationMs = durationSeconds.coerceAtLeast(1) * 1_000L
         val effectiveCap = maxBytes?.takeIf { it > 0L }
         val totalBytes = AtomicLong(0L)
         val capReached = AtomicBoolean(false)
-        val negotiatedProtocol = AtomicReference(Protocol.HTTP_2.toString())
+        val negotiatedProtocol = AtomicReference(
+            if (protocolPreference == HttpProtocolPreference.FORCE_HTTP1_1) {
+                Protocol.HTTP_1_1.toString()
+            } else {
+                Protocol.HTTP_2.toString()
+            }
+        )
         val latestLoadedLatency = AtomicReference<Double?>(null)
         val loadedSamples = Collections.synchronizedList(mutableListOf<Double>())
         val snapshots = mutableListOf<Pair<Long, Long>>()
@@ -448,7 +515,7 @@ class SpeedTestEngine(
                             .header("Accept-Encoding", "identity")
                             .post(body)
                             .build()
-                        val call = okHttpClient.newCall(request)
+                        val call = activeClient.newCall(request)
                         try {
                             executeCancellable(call) { response ->
                                 negotiatedProtocol.set(response.protocol.toString())

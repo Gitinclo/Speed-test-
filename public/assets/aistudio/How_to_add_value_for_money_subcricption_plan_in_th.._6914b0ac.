@@ -1,0 +1,19 @@
+﻿A speed test app can easily feel overpriced if you paywall a basic speed test, so a value-for-money subscription should keep core tests free while charging for continuous monitoring, historical proof, deep diagnostics, and workflow automation. Because speed tests consume real bandwidth and server capacity, pairing a freemium core with a high-value Pro subscription (plus an optional lifetime/annual tier) usually converts and retains best.
+1. Keep the Core Free (Earn Trust First)
+* Free essential tests: Basic download, upload, ping, jitter, loaded latency/bufferbloat check, and a short recent history on-device so users experience accuracy before upgrading.
+* Zero intrusive ads for subscribers: Removing banner/interstitial ads and clutter is table stakes for a paid tier.
+2. High-Value Features Worth Paying For
+* Scheduled & Background Monitoring (Killer Feature): Automated tests every 15m / 1h / 6h / 24h (with Wi-Fi-only, charging/battery guards, and data-cap limits) to catch intermittent ISP slowdowns or evening peak throttling while you're away.
+* ISP Proof & Evidence Exports: Hourly/daily trend charts by time-of-day and network, SLA / ISP speed-drop alerts, and one-click CSV, JSON, and PDF summary reports users can send to their ISP or IT helpdesk.
+* Deep Network & Route Diagnostics: Multi-server/multi-region comparisons, hop/traceroute/MTR snapshots, DNS/IPv6/CGNAT checks, and room-by-room Wi-Fi signal/speed mapping.
+* Continuous Live Meter & Multi-Device Sync: Persistent status-bar/floating live speed meter (respecting battery/thermal limits) and cloud history sync across Web, Android, iOS, and desktop/CLI.
+3. Structuring the Tiers & Billing
+* Free Tier: On-demand speed + latency/bufferbloat test, basic connection readiness, and recent local history.
+* Pro Subscription (Monthly + Discounted Annual): Continuous scheduled tests, full history & cloud sync, ISP SLA alerts, CSV/JSON/PDF exports, deep diagnostics, and ad-free UX.
+* Optional Power / Lifetime or Self-Host Pass: For enthusiasts or home-lab users who want a one-time unlock or extra private/custom node features without recurring billing.
+* Billing Implementation: For Android/mobile billing, integrate Google Play Billing (and RevenueCat if expanding to iOS/cross-platform) with server-side receipt/entitlement verification, plus Razorpay or Stripe if you offer web/pro accounts.
+4. Engineering Guardrails for Subscriptions
+* Strict Idempotency & State: Treat webhook/billing events with idempotency keys and a deterministic subscription state machine (ACTIVE, GRACE_PERIOD, PAST_DUE, CANCELED, EXPIRED) so renewals or retries never double-grant or wrongly revoke access.
+* Data-Cap & Server Protection: Enforce per-user/per-device test frequency caps, monthly data-usage guardrails, and ephemeral signed test tokens so subscribers can't accidentally burn their mobile data plan or overload your edge nodes.
+* Transparent Value Prompting: Surface upgrade prompts only at natural moments—such as after spotting high bufferbloat/packet loss, hitting a history limit, or tapping "Schedule automatic checks".
+Which platforms are you launching this subscription on first—Android (Google Play), Web, or both?

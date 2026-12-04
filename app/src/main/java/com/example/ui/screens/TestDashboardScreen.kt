@@ -62,6 +62,7 @@ import com.example.data.export.SpeedTestShareExporter
 import com.example.data.network.BackendEndpoints
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BufferbloatGrade
+import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedTestRecord
@@ -69,8 +70,10 @@ import com.example.domain.model.SpeedTestUiState
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
+import com.example.ui.components.AppReadinessCard
 import com.example.ui.components.BufferbloatCard
 import com.example.ui.components.ChartActiveSeries
+import com.example.ui.components.MeasurementTruthCard
 import com.example.ui.components.MetricTriadRow
 import com.example.ui.components.NetworkContextCard
 import com.example.ui.components.NetworkSwitchAlertCard
@@ -111,6 +114,8 @@ fun TestDashboardScreen(
     onRefreshNetwork: () -> Unit,
     onUpdateTestProfile: (ServerRegion, TestMode) -> Unit = { _, _ -> },
     onUpdateExtendedProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
+    onUpdateProProfile: ((ServerRegion, TestMode, Int, Boolean, HttpProtocolPreference, Boolean) -> Unit)? = null,
+    onNavigateToDiagnostics: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -144,7 +149,11 @@ fun TestDashboardScreen(
         is SpeedTestUiState.Idle -> stringResource(R.string.phase_ready)
         is SpeedTestUiState.ResolvingEdge -> stringResource(R.string.phase_resolving)
         is SpeedTestUiState.TestingPing -> stringResource(R.string.phase_ping)
-        is SpeedTestUiState.TestingDownload -> stringResource(R.string.phase_download)
+        is SpeedTestUiState.TestingDownload -> if (uiState.isSingleStreamPhase) {
+            stringResource(R.string.phase_single_stream)
+        } else {
+            stringResource(R.string.phase_download)
+        }
         is SpeedTestUiState.TestingUpload -> stringResource(R.string.phase_upload)
         is SpeedTestUiState.Completed -> stringResource(R.string.phase_complete)
         is SpeedTestUiState.InterruptedOrError -> stringResource(R.string.phase_aborted)
@@ -401,6 +410,14 @@ fun TestDashboardScreen(
                         grade = bufferbloatGradeDisplay,
                         isMeasuringLoaded = isMeasuringLoaded
                     )
+                    if (shareableRecord != null && !uiState.isRunning) {
+                        AppReadinessCard(record = shareableRecord)
+                        MeasurementTruthCard(
+                            record = shareableRecord,
+                            unit = settings.speedUnit,
+                            onOpenDiagnostics = onNavigateToDiagnostics
+                        )
+                    }
                     SessionDetailStrip(
                         uiState = uiState,
                         settings = settings,
@@ -500,6 +517,16 @@ fun TestDashboardScreen(
                             grade = bufferbloatGradeDisplay,
                             isMeasuringLoaded = isMeasuringLoaded
                         )
+                        if (shareableRecord != null && !uiState.isRunning) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            AppReadinessCard(record = shareableRecord)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            MeasurementTruthCard(
+                                record = shareableRecord,
+                                unit = settings.speedUnit,
+                                onOpenDiagnostics = onNavigateToDiagnostics
+                            )
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
                         SessionDetailStrip(
                             uiState = uiState,
@@ -618,17 +645,27 @@ fun TestDashboardScreen(
             initialMode = settings.testMode,
             initialDataCapMb = settings.dataCapMb,
             initialSaveHistory = settings.saveHistoryEnabled,
+            initialProtocolPreference = settings.httpProtocolPreference,
+            initialSingleStreamEnabled = settings.singleStreamComparisonEnabled,
             onDismiss = { showQuickSettingsDialog = false },
             onApply = { region, mode ->
                 showQuickSettingsDialog = false
-                if (onUpdateExtendedProfile == null) {
+                if (onUpdateProProfile == null && onUpdateExtendedProfile == null) {
                     onUpdateTestProfile(region, mode)
                 }
             },
-            onApplyProfile = onUpdateExtendedProfile?.let { handler ->
-                { region, mode, capMb, saveHistory ->
+            onApplyProfile = if (onUpdateProProfile == null) {
+                onUpdateExtendedProfile?.let { handler ->
+                    { region, mode, capMb, saveHistory ->
+                        showQuickSettingsDialog = false
+                        handler(region, mode, capMb, saveHistory)
+                    }
+                }
+            } else null,
+            onApplyProProfile = onUpdateProProfile?.let { handler ->
+                { region, mode, capMb, saveHistory, proto, singleStream ->
                     showQuickSettingsDialog = false
-                    handler(region, mode, capMb, saveHistory)
+                    handler(region, mode, capMb, saveHistory, proto, singleStream)
                 }
             }
         )
@@ -661,6 +698,23 @@ fun TestDashboardScreen(
                 shareTargetRecord = null
                 scope.launch {
                     val result = SpeedTestShareExporter.shareAsJson(
+                        context = context,
+                        record = recordToShare,
+                        unit = settings.speedUnit,
+                        serverRegion = settings.serverRegion,
+                        testMode = settings.testMode
+                    )
+                    result.onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.error_share_failed, err.message ?: "error")
+                        )
+                    }
+                }
+            },
+            onShareCsv = {
+                shareTargetRecord = null
+                scope.launch {
+                    val result = SpeedTestShareExporter.shareAsCsv(
                         context = context,
                         record = recordToShare,
                         unit = settings.speedUnit,
@@ -874,15 +928,11 @@ private fun SessionDetailStrip(
                 )
             } else if (recentRecords.isNotEmpty()) {
                 val last = recentRecords.first()
-                val lastDown = String.format(
-                    Locale.US,
-                    "%.1f",
-                    SpeedMath.convertMbpsForUnit(last.downloadMbps, settings.speedUnit)
-                )
-                val unitText = if (settings.speedUnit == SpeedUnit.MBPS) {
-                    stringResource(R.string.unit_mbps)
-                } else {
-                    stringResource(R.string.unit_mb_per_sec)
+                val lastDown = SpeedMath.formatSpeedForUnit(last.downloadMbps, settings.speedUnit)
+                val unitText = when (settings.speedUnit) {
+                    SpeedUnit.MBPS -> stringResource(R.string.unit_mbps)
+                    SpeedUnit.MB_PER_SEC -> stringResource(R.string.unit_mb_per_sec)
+                    SpeedUnit.GBPS -> stringResource(R.string.unit_gbps)
                 }
                 Text(
                     text = "Prev: $lastDown $unitText",

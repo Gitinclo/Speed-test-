@@ -9,6 +9,7 @@ import com.example.data.network.CustomServerCheckResult
 import com.example.data.network.SpeedTestEngine
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BackendMode
+import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
@@ -122,18 +123,34 @@ class SettingsViewModel(
         }
     }
 
+    fun setHttpProtocolPreference(preference: HttpProtocolPreference) {
+        viewModelScope.launch {
+            settingsRepository.setHttpProtocolPreference(preference)
+        }
+    }
+
+    fun setSingleStreamComparisonEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setSingleStreamComparisonEnabled(enabled)
+        }
+    }
+
     fun updateTestProfile(
         region: ServerRegion,
         mode: TestMode,
         dataCapMb: Int? = null,
-        saveHistoryEnabled: Boolean? = null
+        saveHistoryEnabled: Boolean? = null,
+        httpProtocolPreference: HttpProtocolPreference? = null,
+        singleStreamComparisonEnabled: Boolean? = null
     ) {
         viewModelScope.launch {
             settingsRepository.updateTestProfile(
                 region = region,
                 mode = mode,
                 dataCapMb = dataCapMb,
-                saveHistoryEnabled = saveHistoryEnabled
+                saveHistoryEnabled = saveHistoryEnabled,
+                httpProtocolPreference = httpProtocolPreference,
+                singleStreamComparisonEnabled = singleStreamComparisonEnabled
             )
         }
     }

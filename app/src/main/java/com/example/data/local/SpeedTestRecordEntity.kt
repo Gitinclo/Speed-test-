@@ -25,7 +25,16 @@ data class SpeedTestRecordEntity(
     val parallelStreams: Int,
     val durationSeconds: Int,
     val isBackgroundCheck: Boolean,
-    val cappedByDataLimit: Boolean = false
+    val cappedByDataLimit: Boolean = false,
+    val singleStreamDownloadMbps: Double? = null,
+    val p50DownloadMbps: Double? = null,
+    val p95DownloadMbps: Double? = null,
+    val p99DownloadMbps: Double? = null,
+    val peakDownloadMbps: Double? = null,
+    val rfc3550JitterMs: Double? = null,
+    val packetLossPercent: Double? = null,
+    val httpProtocol: String? = null,
+    val mosScore: Double? = null
 ) {
     fun toDomain(): SpeedTestRecord = SpeedTestRecord(
         id = id,
@@ -46,7 +55,16 @@ data class SpeedTestRecordEntity(
         parallelStreams = parallelStreams,
         durationSeconds = durationSeconds,
         isBackgroundCheck = isBackgroundCheck,
-        cappedByDataLimit = cappedByDataLimit
+        cappedByDataLimit = cappedByDataLimit,
+        singleStreamDownloadMbps = singleStreamDownloadMbps,
+        p50DownloadMbps = p50DownloadMbps,
+        p95DownloadMbps = p95DownloadMbps,
+        p99DownloadMbps = p99DownloadMbps,
+        peakDownloadMbps = peakDownloadMbps,
+        rfc3550JitterMs = rfc3550JitterMs,
+        packetLossPercent = packetLossPercent,
+        httpProtocol = httpProtocol,
+        mosScore = mosScore
     )
 
     companion object {
@@ -69,7 +87,16 @@ data class SpeedTestRecordEntity(
             parallelStreams = record.parallelStreams,
             durationSeconds = record.durationSeconds,
             isBackgroundCheck = record.isBackgroundCheck,
-            cappedByDataLimit = record.cappedByDataLimit
+            cappedByDataLimit = record.cappedByDataLimit,
+            singleStreamDownloadMbps = record.singleStreamDownloadMbps,
+            p50DownloadMbps = record.p50DownloadMbps,
+            p95DownloadMbps = record.p95DownloadMbps,
+            p99DownloadMbps = record.p99DownloadMbps,
+            peakDownloadMbps = record.peakDownloadMbps,
+            rfc3550JitterMs = record.rfc3550JitterMs,
+            packetLossPercent = record.packetLossPercent,
+            httpProtocol = record.httpProtocol,
+            mosScore = record.mosScore
         )
     }
 }

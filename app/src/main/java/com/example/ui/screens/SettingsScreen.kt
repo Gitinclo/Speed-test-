@@ -59,6 +59,7 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BackendMode
+import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
@@ -99,7 +100,10 @@ fun SettingsScreen(
     onUpdateTestProfile: (ServerRegion, TestMode) -> Unit = { _, _ -> },
     onSetDataCapMb: (Int) -> Unit = {},
     onSetSaveHistoryEnabled: (Boolean) -> Unit = {},
+    onSetHttpProtocolPreference: (HttpProtocolPreference) -> Unit = {},
+    onSetSingleStreamComparisonEnabled: (Boolean) -> Unit = {},
     onUpdateExtendedProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
+    onUpdateProProfile: ((ServerRegion, TestMode, Int, Boolean, HttpProtocolPreference, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -349,7 +353,7 @@ fun SettingsScreen(
                     color = InkPrimary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     UnitChoiceChip(
                         label = stringResource(R.string.unit_mbps),
                         selected = settings.speedUnit == SpeedUnit.MBPS,
@@ -362,7 +366,49 @@ fun SettingsScreen(
                         onClick = { onSetSpeedUnit(SpeedUnit.MB_PER_SEC) },
                         modifier = Modifier.weight(1f).testTag("unit_choice_mbps_sec")
                     )
+                    UnitChoiceChip(
+                        label = stringResource(R.string.unit_gbps),
+                        selected = settings.speedUnit == SpeedUnit.GBPS,
+                        onClick = { onSetSpeedUnit(SpeedUnit.GBPS) },
+                        modifier = Modifier.weight(1f).testTag("unit_choice_gbps")
+                    )
                 }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = stringResource(R.string.label_http_protocol),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.desc_http_protocol),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HttpProtocolPreference.entries.forEach { pref ->
+                        UnitChoiceChip(
+                            label = pref.shortLabel,
+                            selected = settings.httpProtocolPreference == pref,
+                            onClick = { onSetHttpProtocolPreference(pref) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_protocol_${pref.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                SwitchSettingRow(
+                    title = stringResource(R.string.label_single_stream_check),
+                    description = stringResource(R.string.desc_single_stream_check),
+                    checked = settings.singleStreamComparisonEnabled,
+                    onCheckedChange = onSetSingleStreamComparisonEnabled,
+                    switchTag = "single_stream_switch"
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -607,17 +653,27 @@ fun SettingsScreen(
             initialMode = settings.testMode,
             initialDataCapMb = settings.dataCapMb,
             initialSaveHistory = settings.saveHistoryEnabled,
+            initialProtocolPreference = settings.httpProtocolPreference,
+            initialSingleStreamEnabled = settings.singleStreamComparisonEnabled,
             onDismiss = { showProfileDialog = false },
             onApply = { region, mode ->
                 showProfileDialog = false
-                if (onUpdateExtendedProfile == null) {
+                if (onUpdateProProfile == null && onUpdateExtendedProfile == null) {
                     onUpdateTestProfile(region, mode)
                 }
             },
-            onApplyProfile = onUpdateExtendedProfile?.let { handler ->
-                { region, mode, capMb, saveHistory ->
+            onApplyProfile = if (onUpdateProProfile == null) {
+                onUpdateExtendedProfile?.let { handler ->
+                    { region, mode, capMb, saveHistory ->
+                        showProfileDialog = false
+                        handler(region, mode, capMb, saveHistory)
+                    }
+                }
+            } else null,
+            onApplyProProfile = onUpdateProProfile?.let { handler ->
+                { region, mode, capMb, saveHistory, proto, singleStream ->
                     showProfileDialog = false
-                    handler(region, mode, capMb, saveHistory)
+                    handler(region, mode, capMb, saveHistory, proto, singleStream)
                 }
             }
         )

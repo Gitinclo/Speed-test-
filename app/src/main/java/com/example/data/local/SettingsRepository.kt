@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.BackendMode
+import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
@@ -36,6 +37,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val TEST_DURATION_SECONDS = intPreferencesKey("test_duration_seconds")
         val DATA_CAP_MB = intPreferencesKey("data_cap_mb")
         val SAVE_HISTORY_ENABLED = booleanPreferencesKey("save_history_enabled")
+        val HTTP_PROTOCOL_PREFERENCE = stringPreferencesKey("http_protocol_preference")
+        val SINGLE_STREAM_COMPARISON_ENABLED = booleanPreferencesKey("single_stream_comparison_enabled")
         val MONITOR_INTERVAL_HOURS = intPreferencesKey("monitor_interval_hours")
         val WIFI_ONLY_BACKGROUND = booleanPreferencesKey("wifi_only_background")
         val NOTIFY_ON_SLOW_SPEED = booleanPreferencesKey("notify_on_slow_speed")
@@ -67,6 +70,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                 testDurationSeconds = (prefs[Keys.TEST_DURATION_SECONDS] ?: 12).coerceIn(10, 15),
                 dataCapMb = (prefs[Keys.DATA_CAP_MB] ?: 0).coerceAtLeast(0),
                 saveHistoryEnabled = prefs[Keys.SAVE_HISTORY_ENABLED] ?: true,
+                httpProtocolPreference = prefs[Keys.HTTP_PROTOCOL_PREFERENCE]?.let {
+                    runCatching { HttpProtocolPreference.valueOf(it) }.getOrNull()
+                } ?: HttpProtocolPreference.AUTO_HTTP2,
+                singleStreamComparisonEnabled = prefs[Keys.SINGLE_STREAM_COMPARISON_ENABLED] ?: false,
                 monitorIntervalHours = prefs[Keys.MONITOR_INTERVAL_HOURS] ?: 0,
                 wifiOnlyBackground = prefs[Keys.WIFI_ONLY_BACKGROUND] ?: true,
                 notifyOnSlowSpeed = prefs[Keys.NOTIFY_ON_SLOW_SPEED] ?: false,
@@ -87,11 +94,12 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             val current = prefs[Keys.SPEED_UNIT]?.let {
                 runCatching { SpeedUnit.valueOf(it) }.getOrNull()
             } ?: SpeedUnit.MBPS
-            prefs[Keys.SPEED_UNIT] = if (current == SpeedUnit.MBPS) {
-                SpeedUnit.MB_PER_SEC.name
-            } else {
-                SpeedUnit.MBPS.name
+            val next = when (current) {
+                SpeedUnit.MBPS -> SpeedUnit.MB_PER_SEC
+                SpeedUnit.MB_PER_SEC -> SpeedUnit.GBPS
+                SpeedUnit.GBPS -> SpeedUnit.MBPS
             }
+            prefs[Keys.SPEED_UNIT] = next.name
         }
     }
 
@@ -123,11 +131,21 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[Keys.SAVE_HISTORY_ENABLED] = enabled }
     }
 
+    suspend fun setHttpProtocolPreference(preference: HttpProtocolPreference) {
+        dataStore.edit { it[Keys.HTTP_PROTOCOL_PREFERENCE] = preference.name }
+    }
+
+    suspend fun setSingleStreamComparisonEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.SINGLE_STREAM_COMPARISON_ENABLED] = enabled }
+    }
+
     suspend fun updateTestProfile(
         region: ServerRegion,
         mode: TestMode,
         dataCapMb: Int? = null,
-        saveHistoryEnabled: Boolean? = null
+        saveHistoryEnabled: Boolean? = null,
+        httpProtocolPreference: HttpProtocolPreference? = null,
+        singleStreamComparisonEnabled: Boolean? = null
     ) {
         dataStore.edit {
             it[Keys.SERVER_REGION] = region.name
@@ -139,6 +157,12 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             }
             if (saveHistoryEnabled != null) {
                 it[Keys.SAVE_HISTORY_ENABLED] = saveHistoryEnabled
+            }
+            if (httpProtocolPreference != null) {
+                it[Keys.HTTP_PROTOCOL_PREFERENCE] = httpProtocolPreference.name
+            }
+            if (singleStreamComparisonEnabled != null) {
+                it[Keys.SINGLE_STREAM_COMPARISON_ENABLED] = singleStreamComparisonEnabled
             }
         }
     }

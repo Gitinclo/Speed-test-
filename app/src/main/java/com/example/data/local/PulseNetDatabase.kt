@@ -12,7 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SpeedTestRecordEntity::class,
         NetworkHealthLogEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PulseNetDatabase : RoomDatabase() {
@@ -55,6 +55,20 @@ abstract class PulseNetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `singleStreamDownloadMbps` REAL")
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `p50DownloadMbps` REAL")
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `p95DownloadMbps` REAL")
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `p99DownloadMbps` REAL")
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `peakDownloadMbps` REAL")
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `rfc3550JitterMs` REAL")
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `packetLossPercent` REAL")
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `httpProtocol` TEXT")
+                db.execSQL("ALTER TABLE `speed_test_records` ADD COLUMN `mosScore` REAL")
+            }
+        }
+
         @Volatile
         private var instance: PulseNetDatabase? = null
 
@@ -65,7 +79,7 @@ abstract class PulseNetDatabase : RoomDatabase() {
                     PulseNetDatabase::class.java,
                     "pulsenet_telemetry.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

@@ -9,6 +9,7 @@ import com.example.data.local.SettingsRepository
 import com.example.data.local.pulseNetDataStore
 import com.example.data.network.ConnectivityMonitor
 import com.example.data.network.LatencyTracker
+import com.example.data.network.NetworkDiagnosticsEngine
 import com.example.data.network.SpeedTestEngine
 import com.example.worker.BackgroundMonitorScheduler
 import okhttp3.OkHttpClient
@@ -27,6 +28,13 @@ class AppContainer(context: Context) {
     val latencyTracker: LatencyTracker by lazy { LatencyTracker(okHttpClient = okHttpClient) }
     val speedTestEngine: SpeedTestEngine by lazy {
         SpeedTestEngine(okHttpClient = okHttpClient, latencyTracker = latencyTracker)
+    }
+    val networkDiagnosticsEngine: NetworkDiagnosticsEngine by lazy {
+        NetworkDiagnosticsEngine(
+            connectivityMonitor = connectivityMonitor,
+            latencyTracker = latencyTracker,
+            speedTestEngine = speedTestEngine
+        )
     }
     val backgroundMonitorScheduler: BackgroundMonitorScheduler by lazy {
         BackgroundMonitorScheduler(appContext)

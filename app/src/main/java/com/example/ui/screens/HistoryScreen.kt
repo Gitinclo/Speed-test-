@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
@@ -106,10 +107,10 @@ fun HistoryScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val unitStr = if (uiState.speedUnit == SpeedUnit.MBPS) {
-        stringResource(R.string.unit_mbps)
-    } else {
-        stringResource(R.string.unit_mb_per_sec)
+    val unitStr = when (uiState.speedUnit) {
+        SpeedUnit.MBPS -> stringResource(R.string.unit_mbps)
+        SpeedUnit.MB_PER_SEC -> stringResource(R.string.unit_mb_per_sec)
+        SpeedUnit.GBPS -> stringResource(R.string.unit_gbps)
     }
 
     BoxWithConstraints(
@@ -140,17 +141,40 @@ fun HistoryScreen(
                     uiState.records.isNotEmpty()
                 }
                 if (hasItemsToClear) {
-                    IconButton(
-                        onClick = { showClearDialog = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("clear_history_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = stringResource(R.string.cd_clear_all_records),
-                            tint = SlateMuted
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (uiState.selectedFilter != HistoryFilter.WIFI_HEALTH && uiState.records.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        SpeedTestShareExporter.shareHistoryAsCsv(
+                                            context = context,
+                                            records = uiState.records
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("export_history_csv_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileDownload,
+                                    contentDescription = stringResource(R.string.cd_export_history_csv),
+                                    tint = ElectricCyan
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showClearDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("clear_history_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = stringResource(R.string.cd_clear_all_records),
+                                tint = SlateMuted
+                            )
+                        }
                     }
                 }
             }
@@ -322,6 +346,18 @@ fun HistoryScreen(
                         testMode = uiState.testMode
                     )
                 }
+            },
+            onShareCsv = {
+                shareTargetRecord = null
+                scope.launch {
+                    SpeedTestShareExporter.shareAsCsv(
+                        context = context,
+                        record = recordToShare,
+                        unit = uiState.speedUnit,
+                        serverRegion = uiState.serverRegion,
+                        testMode = uiState.testMode
+                    )
+                }
             }
         )
     }
@@ -404,16 +440,8 @@ private fun SummaryAveragesStrip(
     uiState: HistoryUiState,
     unitStr: String
 ) {
-    val downAvg = String.format(
-        Locale.US,
-        "%.1f",
-        SpeedMath.convertMbpsForUnit(uiState.summary.avgDownloadMbps, uiState.speedUnit)
-    )
-    val upAvg = String.format(
-        Locale.US,
-        "%.1f",
-        SpeedMath.convertMbpsForUnit(uiState.summary.avgUploadMbps, uiState.speedUnit)
-    )
+    val downAvg = SpeedMath.formatSpeedForUnit(uiState.summary.avgDownloadMbps, uiState.speedUnit)
+    val upAvg = SpeedMath.formatSpeedForUnit(uiState.summary.avgUploadMbps, uiState.speedUnit)
     val pingAvg = String.format(Locale.US, "%.1f", uiState.summary.avgPingMs)
 
     Row(
@@ -477,16 +505,8 @@ private fun HistoryRecordCard(
     unitStr: String,
     onClick: () -> Unit
 ) {
-    val down = String.format(
-        Locale.US,
-        "%.1f",
-        SpeedMath.convertMbpsForUnit(record.downloadMbps, speedUnit)
-    )
-    val up = String.format(
-        Locale.US,
-        "%.1f",
-        SpeedMath.convertMbpsForUnit(record.uploadMbps, speedUnit)
-    )
+    val down = SpeedMath.formatSpeedForUnit(record.downloadMbps, speedUnit)
+    val up = SpeedMath.formatSpeedForUnit(record.uploadMbps, speedUnit)
     val ping = String.format(Locale.US, "%.1f", record.pingMs)
     val dateStr = remember(record.timestampMillis) {
         SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(record.timestampMillis))
@@ -696,7 +716,20 @@ private fun RecordDetailContent(
         DetailRow("Timestamp", dateFormatted)
         DetailRow("Download", "$down $unitStr")
         DetailRow("Upload", "$up $unitStr")
+        record.singleStreamDownloadMbps?.let { single ->
+            DetailRow("1-Stream Download", "${SpeedMath.formatSpeedForUnit(single, speedUnit)} $unitStr")
+        }
+        if (record.p50DownloadMbps != null && record.p95DownloadMbps != null) {
+            DetailRow(
+                "Percentiles (p50 / p95)",
+                "${SpeedMath.formatSpeedForUnit(record.p50DownloadMbps, speedUnit)} / ${SpeedMath.formatSpeedForUnit(record.p95DownloadMbps, speedUnit)} $unitStr"
+            )
+        }
         DetailRow("Idle Ping / Jitter", "$ping ms • ±$jitter ms")
+        record.rfc3550JitterMs?.let { rfcJ ->
+            val lossStr = record.packetLossPercent?.let { String.format(Locale.US, " • %.1f%% loss", it) } ?: ""
+            DetailRow("RFC 3550 Jitter", String.format(Locale.US, "%.1f ms%s", rfcJ, lossStr))
+        }
         if (record.loadedDownloadPingMs != null || record.loadedUploadPingMs != null) {
             val dl = record.loadedDownloadPingMs?.let { String.format(Locale.US, "↓%.0f ms", it) } ?: "—"
             val ul = record.loadedUploadPingMs?.let { String.format(Locale.US, "↑%.0f ms", it) } ?: "—"
@@ -705,10 +738,14 @@ private fun RecordDetailContent(
         record.bufferbloatGrade?.let { grade ->
             DetailRow("Bufferbloat Grade", "${grade.code} (${grade.title})")
         }
+        record.mosScore?.let { mos ->
+            DetailRow("Voice/Video MOS", String.format(Locale.US, "%.2f / 4.50", mos))
+        }
         DetailRow("ISP", record.ispName)
         DetailRow("Server", record.serverHost)
         record.edgeColo?.let { DetailRow("Edge Node", it) }
-        DetailRow("Streams / Window", "${record.parallelStreams} HTTP/2 • ${record.durationSeconds}s")
+        val protoLabel = record.httpProtocol?.uppercase(Locale.US) ?: "HTTP/2"
+        DetailRow("Streams / Window", "${record.parallelStreams} $protoLabel • ${record.durationSeconds}s")
         DetailRow("Data Consumed", if (record.cappedByDataLimit) "$mbUsed MB (Capped)" else "$mbUsed MB")
         DetailRow("Trigger", if (record.isBackgroundCheck) "24/7 Scheduled Monitor" else "Manual Run")
     }

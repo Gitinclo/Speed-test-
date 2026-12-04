@@ -16,6 +16,8 @@ import com.example.domain.model.WifiLinkMetrics
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import java.net.Inet4Address
+import java.net.Inet6Address
 
 sealed interface NetworkSwitchSignal {
     data object SwitchedTransport : NetworkSwitchSignal
@@ -205,6 +207,46 @@ class ConnectivityMonitor(private val context: Context) {
             downstreamBandwidthKbps = downKbps,
             upstreamBandwidthKbps = upKbps
         )
+    }
+
+    fun getGatewayIpAddress(): String? {
+        val activeNetwork = connectivityManager.activeNetwork ?: return null
+        val linkProps = runCatching {
+            connectivityManager.getLinkProperties(activeNetwork)
+        }.getOrNull() ?: return null
+
+        val defaultIpv4 = linkProps.routes.firstOrNull { route ->
+            route.isDefaultRoute && route.gateway is Inet4Address
+        }?.gateway?.hostAddress
+
+        val anyDefault = defaultIpv4 ?: linkProps.routes.firstOrNull { route ->
+            route.isDefaultRoute && route.gateway != null && !route.gateway!!.isAnyLocalAddress
+        }?.gateway?.hostAddress
+
+        return anyDefault?.substringBefore('%')
+    }
+
+    /**
+     * Returns (localIpv4, localGlobalIpv6) assigned to the active network interface.
+     */
+    fun getLocalIpAddresses(): Pair<String?, String?> {
+        val activeNetwork = connectivityManager.activeNetwork ?: return Pair(null, null)
+        val linkProps = runCatching {
+            connectivityManager.getLinkProperties(activeNetwork)
+        }.getOrNull() ?: return Pair(null, null)
+
+        var ipv4: String? = null
+        var ipv6: String? = null
+        for (linkAddr in linkProps.linkAddresses) {
+            val addr = linkAddr.address ?: continue
+            if (addr.isLoopbackAddress) continue
+            if (addr is Inet4Address && ipv4 == null) {
+                ipv4 = addr.hostAddress
+            } else if (addr is Inet6Address && !addr.isLinkLocalAddress && ipv6 == null) {
+                ipv6 = addr.hostAddress?.substringBefore('%')
+            }
+        }
+        return Pair(ipv4, ipv6)
     }
 
     private fun resolveWifiSsid(caps: NetworkCapabilities): String? {

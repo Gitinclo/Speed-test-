@@ -8,6 +8,9 @@ sealed interface PulseNetRoute {
     data object Test : PulseNetRoute
 
     @Serializable
+    data object Diagnostics : PulseNetRoute
+
+    @Serializable
     data object History : PulseNetRoute
 
     @Serializable

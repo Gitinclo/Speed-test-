@@ -101,10 +101,10 @@ fun RealtimeBandwidthChart(
     warmUpMillis: Long = 1_500L,
     modifier: Modifier = Modifier
 ) {
-    val unitStr = if (unit == SpeedUnit.MBPS) {
-        stringResource(R.string.unit_mbps)
-    } else {
-        stringResource(R.string.unit_mb_per_sec)
+    val unitStr = when (unit) {
+        SpeedUnit.MBPS -> stringResource(R.string.unit_mbps)
+        SpeedUnit.MB_PER_SEC -> stringResource(R.string.unit_mb_per_sec)
+        SpeedUnit.GBPS -> stringResource(R.string.unit_gbps)
     }
     val chartCd = stringResource(R.string.cd_realtime_bandwidth_chart)
 
@@ -160,7 +160,12 @@ fun RealtimeBandwidthChart(
         )
     }
     val yCeiling = remember(rawPeakValue, unit) {
-        computeNiceAxisMax(rawPeakValue, minFloor = if (unit == SpeedUnit.MBPS) 20.0 else 4.0)
+        val floorVal = when (unit) {
+            SpeedUnit.MBPS -> 20.0
+            SpeedUnit.MB_PER_SEC -> 4.0
+            SpeedUnit.GBPS -> 0.1
+        }
+        computeNiceAxisMax(rawPeakValue, minFloor = floorVal)
     }
 
     val scrubElapsedMs = scrubFraction?.let { frac ->
@@ -271,17 +276,18 @@ fun RealtimeBandwidthChart(
                     style = MaterialTheme.typography.labelSmall,
                     color = InkPrimary
                 )
+                val fmt = if (unit == SpeedUnit.GBPS) "%.2f" else "%.1f"
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     scrubbedDown?.let { value ->
                         Text(
-                            text = String.format(Locale.US, "↓ %.1f %s", value, unitStr),
+                            text = String.format(Locale.US, "↓ $fmt %s", value, unitStr),
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricCyan
                         )
                     }
                     scrubbedUp?.let { value ->
                         Text(
-                            text = String.format(Locale.US, "↑ %.1f %s", value, unitStr),
+                            text = String.format(Locale.US, "↑ $fmt %s", value, unitStr),
                             style = MaterialTheme.typography.labelSmall,
                             color = SignalEmerald
                         )
@@ -506,7 +512,9 @@ private fun SeriesLegendPill(
     color: Color,
     active: Boolean
 ) {
-    val valueText = value?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
+    val valueText = value?.let {
+        if (unitStr == "Gbps") String.format(Locale.US, "%.2f", it) else String.format(Locale.US, "%.1f", it)
+    } ?: "—"
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -660,8 +668,8 @@ internal fun nearestSampleValue(
 }
 
 private fun formatAxisValue(value: Double): String = when {
-    value >= 100.0 -> String.format(Locale.US, "%.0f", value)
     value >= 10.0 -> String.format(Locale.US, "%.0f", value)
     value == 0.0 -> "0"
+    value < 1.0 -> String.format(Locale.US, "%.2f", value)
     else -> String.format(Locale.US, "%.1f", value)
 }
