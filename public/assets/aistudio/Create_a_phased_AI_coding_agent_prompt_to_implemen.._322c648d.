@@ -1,0 +1,84 @@
+﻿Below is a structured, phased AI coding agent prompt tailored to Gitinclo/Speed-test- (baseline commit df082968d1a91c22983f41caa60fe7504e2a8a6), covering all 11 P0 items with exact file targets, anti-regression guardrails, and Gradle/CI verification gates.
+# AI Coding Agent Execution Spec: P0 Hardening for `Gitinclo/Speed-test-`
+
+## Target & Baseline
+- **Repository:** `Gitinclo/Speed-test-` (baseline audit commit: `df082968d1a91c22983f41caa60fe7504e2a8a6`)
+- **Scope:** Implement all 11 P0 release-blocking fixes across Gradle/build config, manifest/network security, subscription entitlements, privacy/telemetry controls, custom-endpoint SSRF guards, repository documentation/licensing, and GitHub Actions CI.
+- **Out of Scope (P1/P2):** Do not refactor `SpeedTestEngine.kt` into five separate engine classes, add a backend server, or claim 10G/100G or formal RFC/ITU/FCC/GDPR compliance in documentation unless verified in code/tests.
+
+---
+
+## Global Anti-Regression & Engineering Guardrails
+1. **No Destructive Rewrites of Working Core Logic:** Preserve existing coroutine flows, `StateFlow`/Compose UI behavior, atomic byte counters, warm-up trimming, 10 Hz sampling, and Room v1–v4 migration classes (`PulseNetDatabase.kt`) unless directly required by a P0 fix.
+2. **Release-Safe Entitlement Boundary:** Local/preview entitlement simulation must be unreachable or disabled in release/production builds (`!BuildConfig.DEBUG` / `release` build type) and never granted solely from unverified local DataStore/Room state.
+3. **No Hardcoded Workstation Paths or Committed Secrets:** Never reference `/home/appuser/...` or any personal/host filesystem path in Gradle or test configs. Never commit `.jks`/`.keystore` files or real passwords.
+4. **No Overclaiming Spec Status:** Clearly distinguish implemented Android functionality from planned/speculative architecture docs (`docs/`).
+5. **Closed-Loop Verification:** Do not mark any phase complete until its verification gate passes cleanly without skipping tests or suppressing lint errors silently.
+
+---
+
+## Phase 1: Build Configuration, Namespace, R8 & Signing (`P0 #5, #6, #7, #8`)
+
+### Objectives
+- Replace placeholder `com.example` / `com.aistudio.pulsenet.kxwrmq` namespaces/application IDs with a stable `PulseNet` application ID and clean package structure, updating imports, tests, and manifest references consistently.
+- Remove hardcoded `/home/appuser/.m2/repository/...` Robolectric SDK cache paths and container-only test assumptions so Gradle builds cleanly on standard workstations and CI.
+- Clean up commented-out/stale dependency blocks and configure Room schema export (`exportSchema = true`) + schema output directory in `app/build.gradle.kts` and `PulseNetDatabase.kt`.
+- Enable R8 shrinking and minification (`isMinifyEnabled = true`, `isShrinkResources = true`) on `release` with ProGuard rules (`proguard-rules.pro`) preserving Kotlin/Compose/Room/OkHttp/Play Billing reflection/annotations, and configure environment-driven release signing (with CI/Play App Signing support and no hardcoded debug keystore fallbacks in release).
+
+### Target Files
+- `app/build.gradle.kts` (and `gradle.properties` / `settings.gradle.kts` if present)
+- `app/proguard-rules.pro`
+- `app/src/main/java/.../PulseNetDatabase.kt`
+- Package directories and imports across `app/src/main` and `app/src/test` / `app/src/androidTest`
+
+### Verification Gate — Phase 1
+- Run:
+ ```bash
+ ./gradlew clean testDebugUnitTest lintDebug assembleDebug assembleRelease
+
+* Confirm zero references to /home/appuser/ or com.aistudio.pulsenet.kxwrmq remain in build/source files, R8 runs on release without missing-class errors, and Room schema JSON files are generated.
+Phase 2: Entitlement Security, Manifest Backup & Network Trust (P0 #2, #3, #4, #10, #11)
+Objectives
+* Entitlements (SubscriptionRepository.kt & billing layer): Guard "Local Entitlement Preview" behind BuildConfig.DEBUG / debug-only logic so release builds cannot simulate or grant paid entitlement locally. Enforce Play Billing purchase acknowledgement, queryPurchasesAsync() restoration, and clean separation between preview state, Play purchase tokens/order IDs, and local cache state (with a clear hook/interface for server-side Play Developer API receipt validation).
+* Manifest & Backup (app/src/main/AndroidManifest.xml): Set android:allowBackup="false" (or restrict via android:dataExtractionRules and android:fullBackupContent excluding subscription/billing state, Wi-Fi SSIDs, and location telemetry) and attach android:networkSecurityConfig if custom TLS/cleartext rules are needed (defaulting to cleartext disallowed for normal traffic).
+* Privacy Controls (SSID, IP, Location): Gate Wi-Fi SSID, IP address, ASN/ISP details, and location-dependent fields behind explicit user consent/opt-in and export/share redaction controls, plus provide in-app telemetry/history deletion controls.
+* Custom Server SSRF Protection (SpeedTestEngine.kt & URL validator): Validate custom test server URLs before opening connections: allow only http/https, resolve/inspect target addresses to reject loopback, private (RFC 1918 / IPv6 fc00::/7 ULA), link-local (169.254.0.0/16 / fe80::/10), multicast, and unspecified/broadcast addresses, block redirects to disallowed addresses, and add rate limiting + user warning before running against custom endpoints.
+Target Files
+* app/src/main/AndroidManifest.xml
+* app/src/main/res/xml/network_security_config.xml (and backup/extraction XML rules if used)
+* app/src/main/java/.../SubscriptionRepository.kt (and related entitlement/billing classes)
+* app/src/main/java/.../SpeedTestEngine.kt (and custom endpoint validator)
+* Privacy/settings/export/history classes and unit tests
+Verification Gate — Phase 2
+* Add/run unit tests covering:
+   * Custom URL validation rejecting 127.0.0.1, localhost, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.169.254, IPv6 loopback/ULA/link-local, non-HTTP(S) schemes, and disallowed redirect targets.
+   * Entitlement state behavior ensuring release/non-debug mode rejects local preview simulation.
+   * Telemetry export/sharing redaction when SSID/IP/location opt-in is disabled.
+* Run:
+./gradlew testDebugUnitTest lintRelease
+
+Phase 3: Root README, License & GitHub Actions CI (P0 #1, #9)
+Objectives
+   * Add a clear root README.md covering project purpose, current prototype/release status, implemented vs. planned/speculative (docs/) scope, build/test instructions, permissions, privacy defaults, and license.
+   * Add a repository LICENSE file (and NOTICE / third-party attribution notes where applicable) matching intended distribution rights.
+   * Add .github/workflows/android-ci.yml triggered on pull requests and pushes to main that runs:
+   1. Unit tests (./gradlew testDebugUnitTest)
+   2. Lint (./gradlew lintDebug lintRelease)
+   3. Room schema / migration & build checks (./gradlew assembleDebug assembleRelease)
+   4. Test and lint report artifact uploads.
+Target Files
+   * README.md
+   * LICENSE (and NOTICE if needed)
+   * .github/workflows/android-ci.yml
+Verification Gate — Phase 3
+   * Validate YAML syntax of .github/workflows/android-ci.yml.
+   * Verify README.md and LICENSE exist at the repository root and do not overclaim unverified 10G/100G or regulatory compliance.
+   * Run full local pre-push check:
+./gradlew clean testDebugUnitTest lintDebug lintRelease assembleDebug assembleRelease
+
+Final Handoff Summary Format
+When all phases pass, report:
+      1. Summary of changes per P0 item (#1 through #11) with exact modified file paths.
+      2. Exact Gradle commands executed and their pass/fail status.
+      3. Any remaining P1/P2 items intentionally deferred (such as RoomMigrationTestHelper instrumentation tests, Play sandbox testing, and iperf3 calibration).
+<FollowUp label="Want a ready-to-use .github/workflows/android-ci.yml for this prompt?" query="Generate a GitHub Actions workflow file (.github/workflows/android-ci.yml) for Gitinclo/Speed-test- that runs unit tests, lintDebug, lintRelease, and assembleDebug/assembleRelease with report artifacts."/>

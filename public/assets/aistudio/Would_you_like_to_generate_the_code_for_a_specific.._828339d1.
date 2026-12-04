@@ -1,0 +1,365 @@
+﻿Here is ready-to-use Kotlin code for SubscriptionStateMachine and SubscriptionRepository (with idempotency and DataStore persistence) tailored to the PulseNet Pro plan (implementation_plan (9)_2.md).
+1. Deterministic State Machine & Models (SubscriptionModels.kt)
+package com.pulsenet.pro.subscription
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+enum class SubscriptionTier {
+   FREE,
+   PRO_MONTHLY,
+   PRO_ANNUAL,
+   LIFETIME_PASS;
+
+   fun isPaidTier(): Boolean = this != FREE
+}
+
+enum class SubscriptionStatus {
+   FREE,
+   ACTIVE,
+   GRACE_PERIOD,
+   PAST_DUE,
+   CANCELED,
+   EXPIRED;
+
+   fun grantsProAccess(nowMillis: Long, expiresAtMillis: Long?, tier: SubscriptionTier): Boolean {
+       if (tier == SubscriptionTier.LIFETIME_PASS && this == ACTIVE) return true
+       return when (this) {
+           ACTIVE, GRACE_PERIOD -> true
+           CANCELED -> expiresAtMillis != null && nowMillis < expiresAtMillis
+           FREE, PAST_DUE, EXPIRED -> false
+       }
+   }
+}
+
+enum class EntitlementSource {
+   GOOGLE_PLAY,
+   LOCAL_PREVIEW
+}
+
+enum class ProFeature {
+   SCHEDULED_MONITORING,
+   UNLIMITED_HISTORY,
+   CSV_EXPORT,
+   PDF_EVIDENCE_REPORT,
+   SLA_ALERTS,
+   DEEP_DIAGNOSTICS_DUAL_STACK,
+   DEEP_DIAGNOSTICS_MULTI_REGION
+}
+
+data class EntitlementState(
+   val tier: SubscriptionTier = SubscriptionTier.FREE,
+   val status: SubscriptionStatus = SubscriptionStatus.FREE,
+   val source: EntitlementSource = EntitlementSource.LOCAL_PREVIEW,
+   val expiresAtMillis: Long? = null,
+   val lastEventTimestampMillis: Long = 0L,
+   val lastEventIdempotencyKey: String? = null,
+   val lastUpdatedMillis: Long = 0L
+) {
+   fun hasProAccess(nowMillis: Long): Boolean =
+       status.grantsProAccess(nowMillis = nowMillis, expiresAtMillis = expiresAtMillis, tier = tier)
+}
+
+data class SubscriptionEvent(
+   val idempotencyKey: String,
+   val targetTier: SubscriptionTier,
+   val targetStatus: SubscriptionStatus,
+   val source: EntitlementSource,
+   val eventTimestampMillis: Long,
+   val expiresAtMillis: Long? = null
+)
+
+sealed interface TransitionResult {
+   data class Applied(val newState: EntitlementState) : TransitionResult
+   data class IgnoredDuplicate(val currentState: EntitlementState) : TransitionResult
+   data class IgnoredStaleEvent(val currentState: EntitlementState) : TransitionResult
+   data class RejectedInvalidTransition(val currentState: EntitlementState, val reason: String) : TransitionResult
+}
+
+object SubscriptionStateMachine {
+
+   private val allowedTransitions: Map<SubscriptionStatus, Set<SubscriptionStatus>> = mapOf(
+       SubscriptionStatus.FREE to setOf(
+           SubscriptionStatus.FREE,
+           SubscriptionStatus.ACTIVE
+       ),
+       SubscriptionStatus.ACTIVE to setOf(
+           SubscriptionStatus.ACTIVE,
+           SubscriptionStatus.GRACE_PERIOD,
+           SubscriptionStatus.PAST_DUE,
+           SubscriptionStatus.CANCELED,
+           SubscriptionStatus.EXPIRED,
+           SubscriptionStatus.FREE
+       ),
+       SubscriptionStatus.GRACE_PERIOD to setOf(
+           SubscriptionStatus.ACTIVE,
+           SubscriptionStatus.GRACE_PERIOD,
+           SubscriptionStatus.PAST_DUE,
+           SubscriptionStatus.EXPIRED,
+           SubscriptionStatus.FREE
+       ),
+       SubscriptionStatus.PAST_DUE to setOf(
+           SubscriptionStatus.ACTIVE,
+           SubscriptionStatus.GRACE_PERIOD,
+           SubscriptionStatus.PAST_DUE,
+           SubscriptionStatus.EXPIRED,
+           SubscriptionStatus.FREE
+       ),
+       SubscriptionStatus.CANCELED to setOf(
+           SubscriptionStatus.ACTIVE,
+           SubscriptionStatus.CANCELED,
+           SubscriptionStatus.EXPIRED,
+           SubscriptionStatus.FREE
+       ),
+       SubscriptionStatus.EXPIRED to setOf(
+           SubscriptionStatus.ACTIVE,
+           SubscriptionStatus.EXPIRED,
+           SubscriptionStatus.FREE
+       )
+   )
+
+   fun applyEvent(
+       current: EntitlementState,
+       event: SubscriptionEvent,
+       nowMillis: Long
+   ): TransitionResult {
+       require(event.idempotencyKey.isNotBlank()) { "idempotencyKey must not be blank" }
+
+       if (current.lastEventIdempotencyKey == event.idempotencyKey) {
+           return TransitionResult.IgnoredDuplicate(current)
+       }
+
+       if (event.eventTimestampMillis < current.lastEventTimestampMillis) {
+           return TransitionResult.IgnoredStaleEvent(current)
+       }
+
+       val permittedNext = allowedTransitions[current.status].orEmpty()
+       if (event.targetStatus !in permittedNext) {
+           return TransitionResult.RejectedInvalidTransition(
+               currentState = current,
+               reason = "Cannot transition from ${current.status} to ${event.targetStatus}"
+           )
+       }
+
+       val effectiveTier = if (event.targetStatus == SubscriptionStatus.FREE) {
+           SubscriptionTier.FREE
+       } else if (event.targetTier == SubscriptionTier.FREE) {
+           SubscriptionTier.FREE
+       } else {
+           event.targetTier
+       }
+
+       val effectiveExpiresAt = if (effectiveTier == SubscriptionTier.LIFETIME_PASS && event.targetStatus == SubscriptionStatus.ACTIVE) {
+           null
+       } else {
+           event.expiresAtMillis
+       }
+
+       val updated = EntitlementState(
+           tier = effectiveTier,
+           status = event.targetStatus,
+           source = event.source,
+           expiresAtMillis = effectiveExpiresAt,
+           lastEventTimestampMillis = event.eventTimestampMillis,
+           lastEventIdempotencyKey = event.idempotencyKey,
+           lastUpdatedMillis = nowMillis
+       )
+       return TransitionResult.Applied(updated)
+   }
+
+   /**
+    * Exact savings calculation using minor units (cents/paise) and BigDecimal without floating point.
+    */
+   fun annualSavingsPercent(monthlyMinorUnits: Long, annualMinorUnits: Long): BigDecimal {
+       require(monthlyMinorUnits > 0L && annualMinorUnits > 0L)
+       val annualizedMonthly = BigDecimal.valueOf(monthlyMinorUnits).multiply(BigDecimal.valueOf(12))
+       if (annualizedMonthly <= BigDecimal.ZERO) return BigDecimal.ZERO
+       val saved = annualizedMonthly.subtract(BigDecimal.valueOf(annualMinorUnits))
+       return saved
+           .multiply(BigDecimal.valueOf(100))
+           .divide(annualizedMonthly, 0, RoundingMode.HALF_UP)
+   }
+}
+
+2. Idempotent Repository with DataStore (SubscriptionRepository.kt)
+package com.pulsenet.pro.subscription
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+private val Context.subscriptionDataStore: DataStore<Preferences> by preferencesDataStore(
+   name = "pulsenet_subscription_store"
+)
+
+class SubscriptionRepository(
+   private val context: Context,
+   private val clockMillis: () -> Long = { System.currentTimeMillis() }
+) {
+   private val writeMutex = Mutex()
+
+   private object Keys {
+       val TIER = stringPreferencesKey("entitlement_tier")
+       val STATUS = stringPreferencesKey("entitlement_status")
+       val SOURCE = stringPreferencesKey("entitlement_source")
+       val EXPIRES_AT = longPreferencesKey("entitlement_expires_at")
+       val LAST_EVENT_TS = longPreferencesKey("entitlement_last_event_ts")
+       val LAST_IDEMPOTENCY_KEY = stringPreferencesKey("entitlement_last_idempotency_key")
+       val LAST_UPDATED = longPreferencesKey("entitlement_last_updated")
+       val PROCESSED_KEYS = stringSetPreferencesKey("processed_idempotency_keys")
+   }
+
+   val entitlementState: Flow<EntitlementState> = context.subscriptionDataStore.data.map { prefs ->
+       prefs.toEntitlementState()
+   }
+
+   suspend fun currentEntitlementState(): EntitlementState =
+       context.subscriptionDataStore.data.first().toEntitlementState()
+
+   suspend fun isFeatureUnlocked(feature: ProFeature): Boolean {
+       val now = clockMillis()
+       val state = currentEntitlementState()
+       if (!state.hasProAccess(now)) return false
+       return when (feature) {
+           ProFeature.SCHEDULED_MONITORING,
+           ProFeature.UNLIMITED_HISTORY,
+           ProFeature.CSV_EXPORT,
+           ProFeature.PDF_EVIDENCE_REPORT,
+           ProFeature.SLA_ALERTS,
+           ProFeature.DEEP_DIAGNOSTICS_DUAL_STACK,
+           ProFeature.DEEP_DIAGNOSTICS_MULTI_REGION -> true
+       }
+   }
+
+   suspend fun processBillingEvent(event: SubscriptionEvent): TransitionResult = writeMutex.withLock {
+       val now = clockMillis()
+       val prefs = context.subscriptionDataStore.data.first()
+       val current = prefs.toEntitlementState()
+       val processedKeys = prefs[Keys.PROCESSED_KEYS].orEmpty()
+
+       if (event.idempotencyKey in processedKeys || current.lastEventIdempotencyKey == event.idempotencyKey) {
+           return TransitionResult.IgnoredDuplicate(current)
+       }
+
+       val result = SubscriptionStateMachine.applyEvent(
+           current = current,
+           event = event,
+           nowMillis = now
+       )
+
+       if (result is TransitionResult.Applied) {
+           val nextKeys = (processedKeys + event.idempotencyKey).toList().takeLast(200).toSet()
+           context.subscriptionDataStore.edit { mutable ->
+               mutable[Keys.TIER] = result.newState.tier.name
+               mutable[Keys.STATUS] = result.newState.status.name
+               mutable[Keys.SOURCE] = result.newState.source.name
+               if (result.newState.expiresAtMillis != null) {
+                   mutable[Keys.EXPIRES_AT] = result.newState.expiresAtMillis
+               } else {
+                   mutable.remove(Keys.EXPIRES_AT)
+               }
+               mutable[Keys.LAST_EVENT_TS] = result.newState.lastEventTimestampMillis
+               mutable[Keys.LAST_IDEMPOTENCY_KEY] = event.idempotencyKey
+               mutable[Keys.LAST_UPDATED] = result.newState.lastUpdatedMillis
+               mutable[Keys.PROCESSED_KEYS] = nextKeys
+           }
+       }
+       return result
+   }
+
+   suspend fun setLocalPreviewEntitlement(
+       tier: SubscriptionTier,
+       status: SubscriptionStatus,
+       durationMillis: Long? = 30L * 24 * 60 * 60 * 1000L
+   ): TransitionResult {
+       val now = clockMillis()
+       val expiresAt = if (tier == SubscriptionTier.FREE || tier == SubscriptionTier.LIFETIME_PASS) {
+           null
+       } else {
+           durationMillis?.let { now + it }
+       }
+       val key = "local_preview:{status.name}:$now"
+       return processBillingEvent(
+           SubscriptionEvent(
+               idempotencyKey = key,
+               targetTier = tier,
+               targetStatus = status,
+               source = EntitlementSource.LOCAL_PREVIEW,
+               eventTimestampMillis = now,
+               expiresAtMillis = expiresAt
+           )
+       )
+   }
+
+   suspend fun expireIfPastDue(): EntitlementState = writeMutex.withLock {
+       val now = clockMillis()
+       val current = currentEntitlementState()
+       val exp = current.expiresAtMillis
+       if (exp != null && now >= exp && current.status in setOf(
+               SubscriptionStatus.ACTIVE,
+               SubscriptionStatus.GRACE_PERIOD,
+               SubscriptionStatus.CANCELED
+           )
+       ) {
+           val expiredEvent = SubscriptionEvent(
+               idempotencyKey = "auto_expire:${current.tier.name}:$exp",
+               targetTier = SubscriptionTier.FREE,
+               targetStatus = SubscriptionStatus.EXPIRED,
+               source = current.source,
+               eventTimestampMillis = exp,
+               expiresAtMillis = exp
+           )
+           val res = SubscriptionStateMachine.applyEvent(current, expiredEvent, now)
+           if (res is TransitionResult.Applied) {
+               context.subscriptionDataStore.edit { mutable ->
+                   mutable[Keys.TIER] = res.newState.tier.name
+                   mutable[Keys.STATUS] = res.newState.status.name
+                   mutable[Keys.LAST_EVENT_TS] = res.newState.lastEventTimestampMillis
+                   mutable[Keys.LAST_IDEMPOTENCY_KEY] = expiredEvent.idempotencyKey
+                   mutable[Keys.LAST_UPDATED] = res.newState.lastUpdatedMillis
+               }
+               return res.newState
+           }
+       }
+       return current
+   }
+
+   private fun Preferences.toEntitlementState(): EntitlementState {
+       val tier = this[Keys.TIER]?.let { runCatching { SubscriptionTier.valueOf(it) }.getOrNull() }
+           ?: SubscriptionTier.FREE
+       val status = this[Keys.STATUS]?.let { runCatching { SubscriptionStatus.valueOf(it) }.getOrNull() }
+           ?: SubscriptionStatus.FREE
+       val source = this[Keys.SOURCE]?.let { runCatching { EntitlementSource.valueOf(it) }.getOrNull() }
+           ?: EntitlementSource.LOCAL_PREVIEW
+       val expiresAt = this[Keys.EXPIRES_AT]
+       val lastEventTs = this[Keys.LAST_EVENT_TS] ?: 0L
+       val lastKey = this[Keys.LAST_IDEMPOTENCY_KEY]
+       val lastUpdated = this[Keys.LAST_UPDATED] ?: 0L
+
+       return EntitlementState(
+           tier = tier,
+           status = status,
+           source = source,
+           expiresAtMillis = expiresAt,
+           lastEventTimestampMillis = lastEventTs,
+           lastEventIdempotencyKey = lastKey,
+           lastUpdatedMillis = lastUpdated
+       )
+   }
+}
+
+Why This Structure Works
+* Idempotency & Ordering: Duplicate event keys return IgnoredDuplicate immediately without mutating DataStore, and out-of-order older events return IgnoredStaleEvent.
+* Exact Pricing Math: annualSavingsPercent computes integer/decimal percentages from minor units (Long) via BigDecimal without floating-point drift.
+* Local Testing + Play Store Ready: Both real Google Play purchase events and LOCAL_PREVIEW state changes (ACTIVE, GRACE_PERIOD, PAST_DUE, CANCELED, EXPIRED, FREE) flow through the exact same state machine and DataStore backing.
+Would you like IspEvidenceReportExporter or SubscriptionPaywallScreen next?

@@ -1,0 +1,20 @@
+﻿To fine-tune PulseNet (Gitinclo/Speed-test-) for the Samsung Galaxy S26 Ultra, your bottleneck shifts from CPU contention (unlike entry-level chips) to multi-gigabit network saturation, QHD+ 120 Hz LTPO rendering, and One UI / Android 16 background & privacy controls.
+Galaxy S26 Ultra Hardware & OS Profile
+* SoC & RAM: Qualcomm Snapdragon 8 Elite Gen 5 for Galaxy with 12 GB or 16 GB LPDDR5X RAM and an upgraded vapor chamber / thermal interface.
+* Display: 6.9-inch Dynamic LTPO AMOLED 2X (1440 × 3120 QHD+, up to 120 Hz adaptive refresh rate, HDR10+ / up to 2,600 nits peak brightness, plus off-angle Privacy Display capability).
+* Connectivity & OS: Wi-Fi 7, 5G, and Bluetooth 5.4 running Android 16 / One UI 8.5.
+How to Fine-Tune PulseNet for Galaxy S26 Ultra
+1. Scale Concurrency & Buffers for Wi-Fi 7 / Multi-Gigabit Throughput
+SpeedTestEngine.kt
+Because the Snapdragon 8 Elite Gen 5 and LPDDR5X memory have plenty of compute and bandwidth headroom, a single stream or small chunks can under-read fast Wi-Fi 7 or strong 5G links. Benchmark higher concurrency (such as 6–8 parallel OkHttp streams) and larger/rotated upload chunks while separating single-stream from multi-stream pools so connection reuse does not skew results. Verification: Throughput plateaus cleanly at steady state rather than hitting an artificial client-side stream or buffer ceiling.
+2. Optimize 10 Hz Telemetry for QHD+ 120 Hz LTPO AMOLED
+Compose UI & Chart State
+At 120 Hz, the frame budget is 8.33 ms on a 1440 × 3120 QHD+ panel. Keep 10 Hz speed/latency updates isolated to small, immutable state snapshots and derived chart series—avoid full-screen recompositions, heavy drop shadows/blurs on large QHD+ surfaces, and unnecessary OLED burn-in/bright white backgrounds during long tests. Verification: adb shell dumpsys gfxinfo <PKG> shows 95th and 99th percentile frame times staying well under 8.33 ms during active sampling.
+3. Respect One UI 8.5 / Android 16 Background & Doze Rules
+WorkManager & Manifest
+One UI aggressively manages background execution, and Android 16 enforces strict background work and network rules during Doze and app standby. Keep scheduled background checks lightweight, honor unmetered/battery/monthly-byte caps, and test under forced Doze (adb shell dumpsys deviceidle force-idle) and app standby (adb shell am set-inactive <PKG> true). Verification: Scheduled jobs survive force-stop and resume cleanly after deviceidle unforce without runaway wakeups or battery drain.
+4. Harden Telemetry Privacy & Local Entitlements Before Release
+AndroidManifest.xml & SubscriptionRepository.kt
+Set android:allowBackup="false" (or strict backup/data extraction rules), guard custom test URLs against private/loopback/link-local addresses, default SSID/IP/location telemetry to privacy-safe/opt-in behavior, and disable any local entitlement preview bypasses in release builds. Verification: Release builds pass lintRelease with R8 enabled and do not expose local preview toggles or private-IP custom endpoint targets.
+Helpful Reference
+   * Android Studio Frame Timing & Profiler Guide: Inspect app performance with Android Profiler

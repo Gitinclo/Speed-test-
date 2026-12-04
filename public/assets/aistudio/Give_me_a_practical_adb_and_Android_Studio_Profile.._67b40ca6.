@@ -1,0 +1,46 @@
+﻿Here is a practical adb and Android Studio Profiler checklist tailored to your Realme 8 5G (MediaTek Dimensity 700, 90 Hz FHD+ IPS LCD, 5,000 mAh battery, Realme UI). Replace <PKG> with your active package/application ID (for example, com.aistudio.pulsenet.kxwrmq or your updated namespace) before running commands.
+1. Pre-Test Device & Build Setup
+1. Connect your Realme 8 5G over USB with USB Debugging enabled, and confirm the connection with adb devices (verify your device serial appears as device).
+2. Build and install a debuggable build (./gradlew assembleDebug / adb install -r app/build/outputs/apk/debug/app-debug.apk). Note that adb shell dumpsys gfxinfo and Profiler CPU/Memory inspection require a debuggable build or profileable manifest setting.
+3. Unplug USB or simulate unplugged battery state during Doze/power tests so Android does not suppress idle/battery constraints due to charging (adb shell dumpsys battery unplug).
+2. Benchmark CPU & Memory During a Speed-Test Run
+1. Open Android Studio → View → Tool Windows → Profiler, select your Realme 8 5G and <PKG>, and open CPU and Memory tracks.
+2. Start a CPU Profiler recording (Sampled or Callstack Sampled on Java/Kotlin) right before triggering a full Ping + Download + Upload + Bufferbloat run, then stop recording right after completion.
+3. Inspect the flame chart/call tree for:
+   * Heavy work on the main thread (such as JSON/metadata parsing or sorting large sample lists).
+   * Thread contention or spin/polling loops across OkHttp/coroutine pools on the Dimensity 700's two Cortex-A76 cores.
+4. In the Memory Profiler, watch heap allocation rate and live memory during sustained download/upload and 10 Hz sampling:
+   * Trigger manual GC (Dump heap / Force garbage collection icon) after a test completes and confirm live heap returns near baseline rather than climbing across back-to-back runs.
+5. Check baseline process memory and surface stats via adb after a run:
+adb shell dumpsys meminfo <PKG>
+Verification: TOTAL PSS stabilizes after garbage collection and does not grow noticeably across 3–5 consecutive speed tests.
+3. Measure 90 Hz UI Frame Timing & Jank
+At 90 Hz, the frame budget is roughly 11.1 ms per frame (1000 ms / 90), compared to 16.67 ms at 60 Hz.
+   1. Verify the Realme 8 5G display refresh mode is set to 90 Hz / Auto-select in Settings → Display & brightness → Screen refresh rate, then reset frame stats right before starting a live speed test:
+adb shell dumpsys gfxinfo <PKG> reset
+
+   2. Run a full live speed test with real-time 10 Hz chart/gauge updates active, and optionally scroll test history.
+   3. Pull the frame timing report:
+adb shell dumpsys gfxinfo <PKG>
+
+   4. Check Total frames rendered, Janky frames, and 90th / 95th / 99th percentile frame times in the output. Keep 95th/99th percentile durations well below 11.1 ms (and 16.67 ms worst-case) to avoid visible stutter while 10 Hz telemetry arrives. Verification: The gfxinfo output shows Stats since: matching your test window, with low Janky frames relative to Total frames rendered.
+4. Test Doze, App Standby & WorkManager Behavior
+Android Doze suspends standard background network access and defers JobScheduler/WorkManager tasks until maintenance windows or exit, while Realme UI can also restrict background execution.
+      1. Schedule or enqueue your background monitor worker in the app, then inspect scheduled jobs in JobScheduler:
+adb shell dumpsys jobscheduler <PKG>
+
+      2. Force Doze idle mode and verify background network/work deferral:
+adb shell dumpsys battery unplug
+adb shell dumpsys deviceidle force-idle
+adb shell dumpsys deviceidle | grep -E "mState|mScreenOn|mCharging"
+Verification: dumpsys deviceidle reports idle state active (IDLE), and background speed checks do not bypass Doze restrictions unexpectedly.
+      3. Test app standby and process kill recovery:
+adb shell am set-inactive <PKG> true
+adb shell am get-inactive <PKG>
+adb shell am force-stop <PKG>
+Verification: am get-inactive returns true, and dumpsys jobscheduler <PKG> still shows durable work recorded rather than silently lost.
+      4. Exit simulated Doze and restore normal device power/standby state when finished:
+adb shell am set-inactive <PKG> false
+adb shell dumpsys deviceidle unforce
+adb shell dumpsys battery reset
+Verification: dumpsys deviceidle unforce and dumpsys battery reset clear forced idle/battery overrides, and adb logcat -s WM-WorkerWrapper:* shows expected recovery/execution once constraints are met.
