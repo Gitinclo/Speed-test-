@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -48,11 +49,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -60,11 +63,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.export.SpeedTestShareExporter
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
+import com.example.ui.components.ShareReportBottomSheet
+import kotlinx.coroutines.launch
 import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
@@ -95,7 +101,10 @@ fun HistoryScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
+    var shareTargetRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val unitStr = if (uiState.speedUnit == SpeedUnit.MBPS) {
         stringResource(R.string.unit_mbps)
@@ -223,6 +232,7 @@ fun HistoryScreen(
                                 record = activeDetail,
                                 speedUnit = uiState.speedUnit,
                                 unitStr = unitStr,
+                                onShare = { shareTargetRecord = activeDetail },
                                 onDelete = {
                                     onDeleteRecord(activeDetail.id)
                                     selectedRecord = null
@@ -270,6 +280,10 @@ fun HistoryScreen(
                     record = sheetRecord,
                     speedUnit = uiState.speedUnit,
                     unitStr = unitStr,
+                    onShare = {
+                        selectedRecord = null
+                        shareTargetRecord = sheetRecord
+                    },
                     onDelete = {
                         onDeleteRecord(sheetRecord.id)
                         selectedRecord = null
@@ -277,6 +291,39 @@ fun HistoryScreen(
                 )
             }
         }
+    }
+
+    val recordToShare = shareTargetRecord
+    if (recordToShare != null) {
+        ShareReportBottomSheet(
+            record = recordToShare,
+            unit = uiState.speedUnit,
+            onDismiss = { shareTargetRecord = null },
+            onShareImage = {
+                shareTargetRecord = null
+                scope.launch {
+                    SpeedTestShareExporter.shareAsImage(
+                        context = context,
+                        record = recordToShare,
+                        unit = uiState.speedUnit,
+                        serverRegion = uiState.serverRegion,
+                        testMode = uiState.testMode
+                    )
+                }
+            },
+            onShareJson = {
+                shareTargetRecord = null
+                scope.launch {
+                    SpeedTestShareExporter.shareAsJson(
+                        context = context,
+                        record = recordToShare,
+                        unit = uiState.speedUnit,
+                        serverRegion = uiState.serverRegion,
+                        testMode = uiState.testMode
+                    )
+                }
+            }
+        )
     }
 
     if (showClearDialog) {
@@ -468,6 +515,22 @@ private fun HistoryRecordCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (record.bufferbloatGrade != null) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CardSubtle)
+                            .border(1.dp, SignalEmerald.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Bloat ${record.bufferbloatGrade.code}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SignalEmerald
+                        )
+                    }
+                }
                 if (record.isBackgroundCheck) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Box(
@@ -570,6 +633,7 @@ private fun RecordDetailContent(
     record: SpeedTestRecord,
     speedUnit: SpeedUnit,
     unitStr: String,
+    onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
     val down = String.format(
@@ -597,30 +661,55 @@ private fun RecordDetailContent(
             Text(
                 text = record.wifiSsid ?: record.networkType,
                 style = MaterialTheme.typography.titleLarge,
-                color = InkPrimary
+                color = InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("delete_record_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.cd_delete_record),
-                    tint = SignalCoral
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onShare,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("share_record_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = stringResource(R.string.cd_share_record),
+                        tint = ElectricCyan
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("delete_record_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = stringResource(R.string.cd_delete_record),
+                        tint = SignalCoral
+                    )
+                }
             }
         }
         DetailRow("Timestamp", dateFormatted)
         DetailRow("Download", "$down $unitStr")
         DetailRow("Upload", "$up $unitStr")
-        DetailRow("Ping / Jitter", "$ping ms • ±$jitter ms")
+        DetailRow("Idle Ping / Jitter", "$ping ms • ±$jitter ms")
+        if (record.loadedDownloadPingMs != null || record.loadedUploadPingMs != null) {
+            val dl = record.loadedDownloadPingMs?.let { String.format(Locale.US, "↓%.0f ms", it) } ?: "—"
+            val ul = record.loadedUploadPingMs?.let { String.format(Locale.US, "↑%.0f ms", it) } ?: "—"
+            DetailRow("Loaded Latency", "$dl • $ul")
+        }
+        record.bufferbloatGrade?.let { grade ->
+            DetailRow("Bufferbloat Grade", "${grade.code} (${grade.title})")
+        }
         DetailRow("ISP", record.ispName)
         DetailRow("Server", record.serverHost)
         record.edgeColo?.let { DetailRow("Edge Node", it) }
         DetailRow("Streams / Window", "${record.parallelStreams} HTTP/2 • ${record.durationSeconds}s")
-        DetailRow("Data Consumed", "$mbUsed MB")
+        DetailRow("Data Consumed", if (record.cappedByDataLimit) "$mbUsed MB (Capped)" else "$mbUsed MB")
         DetailRow("Trigger", if (record.isBackgroundCheck) "24/7 Scheduled Monitor" else "Manual Run")
     }
 }

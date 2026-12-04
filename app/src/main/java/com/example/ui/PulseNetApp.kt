@@ -244,7 +244,13 @@ fun PulseNetApp(
                             onAbortClick = speedTestViewModel::abortTest,
                             onConfirmMetered = speedTestViewModel::confirmMeteredStart,
                             onDismissMetered = speedTestViewModel::dismissMeteredWarning,
-                            onRefreshNetwork = speedTestViewModel::refreshNetworkContext
+                            onRefreshNetwork = speedTestViewModel::refreshNetworkContext,
+                            onUpdateTestProfile = { region, mode ->
+                                speedTestViewModel.updateTestProfile(region, mode)
+                            },
+                            onUpdateExtendedProfile = { region, mode, capMb, saveHistory ->
+                                speedTestViewModel.updateTestProfile(region, mode, capMb, saveHistory)
+                            }
                         )
                     }
 
@@ -279,7 +285,15 @@ fun PulseNetApp(
                             onSetMonitorIntervalHours = settingsViewModel::setMonitorIntervalHours,
                             onSetWifiOnlyBackground = settingsViewModel::setWifiOnlyBackground,
                             onSetNotifyOnSlowSpeed = settingsViewModel::setNotifyOnSlowSpeed,
-                            onRunHealthCheckNow = settingsViewModel::runWifiHealthCheckNow
+                            onRunHealthCheckNow = settingsViewModel::runWifiHealthCheckNow,
+                            onUpdateTestProfile = { region, mode ->
+                                settingsViewModel.updateTestProfile(region, mode)
+                            },
+                            onSetDataCapMb = settingsViewModel::setDataCapMb,
+                            onSetSaveHistoryEnabled = settingsViewModel::setSaveHistoryEnabled,
+                            onUpdateExtendedProfile = { region, mode, capMb, saveHistory ->
+                                settingsViewModel.updateTestProfile(region, mode, capMb, saveHistory)
+                            }
                         )
                     }
                 }

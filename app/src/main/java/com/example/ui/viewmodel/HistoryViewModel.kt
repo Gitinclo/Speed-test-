@@ -7,8 +7,10 @@ import com.example.data.local.HistoryRepository
 import com.example.data.local.NetworkHealthRepository
 import com.example.data.local.SettingsRepository
 import com.example.domain.model.NetworkHealthLog
+import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
+import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
 import com.example.worker.BackgroundMonitorScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +41,9 @@ data class HistoryUiState(
     val records: List<SpeedTestRecord> = emptyList(),
     val healthLogs: List<NetworkHealthLog> = emptyList(),
     val summary: HistorySummaryStats = HistorySummaryStats(),
-    val speedUnit: SpeedUnit = SpeedUnit.MBPS
+    val speedUnit: SpeedUnit = SpeedUnit.MBPS,
+    val serverRegion: ServerRegion = ServerRegion.AUTO,
+    val testMode: TestMode = TestMode.QUICK
 )
 
 class HistoryViewModel(
@@ -80,7 +84,9 @@ class HistoryViewModel(
             records = filtered,
             healthLogs = healthLogs,
             summary = summary,
-            speedUnit = settings.speedUnit
+            speedUnit = settings.speedUnit,
+            serverRegion = settings.serverRegion,
+            testMode = settings.testMode
         )
     }.stateIn(
         scope = viewModelScope,

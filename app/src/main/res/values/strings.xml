@@ -149,4 +149,53 @@
     <string name="notif_channel_desc">Alerts when scheduled background Wi-Fi speed checks detect degraded throughput.</string>
     <string name="notif_slow_title">PulseNet: Slow Wi-Fi Detected</string>
     <string name="notif_slow_body">Scheduled check measured %1$s Mbps down / %2$s Mbps up (Ping %3$s ms).</string>
+
+    <!-- Share Summary (Image / JSON) -->
+    <string name="action_share_summary">Share Summary</string>
+    <string name="cd_share_record">Share speed test summary</string>
+    <string name="share_sheet_title">Share Speed Test Summary</string>
+    <string name="share_sheet_subtitle">Export this benchmark as a visual telemetry card or structured JSON file.</string>
+    <string name="share_option_image_title">Summary Image (PNG)</string>
+    <string name="share_option_image_desc">High-contrast dark telemetry card ready for chats &amp; social apps.</string>
+    <string name="share_option_json_title">Telemetry Data (JSON)</string>
+    <string name="share_option_json_desc">Machine-readable report with Mbps, MB/s, ping, jitter, ISP &amp; metadata.</string>
+    <string name="error_share_failed">Unable to open share sheet: %1$s</string>
+
+    <!-- Quick Settings Dialog (Server Region & Test Mode) -->
+    <string name="cd_open_quick_settings">Open test mode and server region settings</string>
+    <string name="dialog_quick_settings_title">Test Mode &amp; Server Region</string>
+    <string name="dialog_section_test_mode">Test Mode</string>
+    <string name="dialog_section_server_region">Server Region</string>
+    <string name="dialog_section_data_cap">Per-Test Data Cap</string>
+    <string name="dialog_section_privacy">One-Off Private Check</string>
+    <string name="dialog_privacy_desc">Skip saving this benchmark to on-device history.</string>
+    <string name="action_apply_settings">Apply</string>
+    <string name="settings_section_profile">Test Mode &amp; Region Profile</string>
+    <string name="action_configure_profile">Change Mode, Region or Cap</string>
+
+    <!-- Loaded Latency / Bufferbloat & Lifecycle -->
+    <string name="lifecycle_edge">Edge</string>
+    <string name="lifecycle_ping">Ping</string>
+    <string name="lifecycle_download">Down</string>
+    <string name="lifecycle_upload">Up</string>
+    <string name="lifecycle_summary">Summary</string>
+    <string name="bufferbloat_title">LOADED LATENCY (BUFFERBLOAT)</string>
+    <string name="bufferbloat_idle_label">Idle</string>
+    <string name="bufferbloat_down_label">Down Load</string>
+    <string name="bufferbloat_up_label">Up Load</string>
+    <string name="bufferbloat_live_hint">Measuring router queue latency under active multi-stream saturation…</string>
+    <string name="bufferbloat_idle_hint">Run a test to measure loaded latency and router queue bufferbloat (A+ to F).</string>
+    <string name="badge_private_run">One-Off • Not Saved</string>
+    <string name="badge_data_cap_hit">Data Cap Honored</string>
+    <string name="badge_vpn_active">VPN</string>
+
+    <!-- Data Cap & Privacy Transparency Settings -->
+    <string name="label_data_cap">Per-Test Data Cap</string>
+    <string name="desc_data_cap">Stops transfers early once total bytes reach your cap to protect metered cellular plans.</string>
+    <string name="cap_unlimited">Unlimited</string>
+    <string name="settings_section_privacy">Privacy &amp; Logging Transparency</string>
+    <string name="label_save_history">Save Test History Locally</string>
+    <string name="desc_save_history">Turn off for private one-off speed checks that are not written to device storage.</string>
+    <string name="privacy_disclosure_local">Stored on-device only (when enabled): timestamps, speeds, idle/loaded latency, bufferbloat grade, ISP/ASN, edge PoP, and Wi-Fi SSID (if granted).</string>
+    <string name="privacy_disclosure_network">Sent during a test: HTTP requests and your public IP are visible to the selected speed test server (Cloudflare Edge or your custom URL). Zero third-party analytics or ad SDKs.</string>
 </resources>

@@ -42,7 +42,10 @@ class NetworkMonitorWorker(
 
             // Only perform lightweight zero-byte reachability probe when connected & not conflicting with active manual test
             val pingMs = if (env.isConnected && !container.isForegroundTestRunning.get()) {
-                container.speedTestEngine.measureSinglePingMs(endpoints.pingUrl)
+                when (val probe = container.latencyTracker.probeOnce(endpoints.pingUrl)) {
+                    is com.example.data.network.PingProbeResult.Success -> probe.rttMs
+                    is com.example.data.network.PingProbeResult.Failed -> null
+                }
             } else {
                 null
             }

@@ -1,8 +1,11 @@
 package com.example.domain.math
 
+import com.example.domain.model.BufferbloatGrade
+import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedUnit
 import java.net.URI
 import kotlin.math.abs
+import kotlin.math.max
 
 data class PingJitterResult(
     val pingMs: Double,
@@ -53,6 +56,38 @@ object SpeedMath {
     }
 
     /**
+     * Computes a 10%-trimmed mean across post-warm-up throughput samples so short network bursts
+     * or momentary stalls do not skew the final reported steady-state speed.
+     */
+    fun calculateTrimmedMeanMbps(
+        samples: List<SpeedSample>,
+        trimFraction: Double = 0.10
+    ): Double? {
+        val steady = samples
+            .filter { !it.isWarmUp && it.mbps.isFinite() && it.mbps > 0.0 }
+            .map { it.mbps }
+            .sorted()
+        if (steady.size < 5) return null
+        val trimCount = (steady.size * trimFraction).toInt().coerceAtMost((steady.size - 1) / 2)
+        val trimmed = steady.subList(trimCount, steady.size - trimCount)
+        return if (trimmed.isEmpty()) null else trimmed.average()
+    }
+
+    /**
+     * Computes the statistical median of positive finite values (e.g., loaded RTT probes).
+     */
+    fun calculateMedian(values: List<Double>): Double? {
+        val sorted = values.filter { it.isFinite() && it >= 0.0 }.sorted()
+        if (sorted.isEmpty()) return null
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 1) {
+            sorted[mid]
+        } else {
+            (sorted[mid - 1] + sorted[mid]) / 2.0
+        }
+    }
+
+    /**
      * Computes sliding-window instantaneous Mbps for smooth live gauge updates.
      */
     fun calculateWindowMbps(
@@ -96,6 +131,48 @@ object SpeedMath {
             jitterMs = jitter,
             trimmedCount = trimmed.size
         )
+    }
+
+    /**
+     * Computes maximum latency increase (ms) under download/upload load relative to idle ping.
+     */
+    fun computeBufferbloatDeltaMs(
+        idlePingMs: Double,
+        loadedDownloadPingMs: Double?,
+        loadedUploadPingMs: Double?
+    ): Double? {
+        val downDelta = loadedDownloadPingMs?.let { (it - idlePingMs).coerceAtLeast(0.0) }
+        val upDelta = loadedUploadPingMs?.let { (it - idlePingMs).coerceAtLeast(0.0) }
+        return when {
+            downDelta != null && upDelta != null -> max(downDelta, upDelta)
+            downDelta != null -> downDelta
+            upDelta != null -> upDelta
+            else -> null
+        }
+    }
+
+    /**
+     * Waveform-calibrated Bufferbloat Grade (A+ through F) derived from the worst-case
+     * latency increase under active download or upload saturation.
+     */
+    fun computeBufferbloatGrade(
+        idlePingMs: Double,
+        loadedDownloadPingMs: Double?,
+        loadedUploadPingMs: Double?
+    ): BufferbloatGrade? {
+        val delta = computeBufferbloatDeltaMs(
+            idlePingMs = idlePingMs,
+            loadedDownloadPingMs = loadedDownloadPingMs,
+            loadedUploadPingMs = loadedUploadPingMs
+        ) ?: return null
+        return when {
+            delta < 5.0 -> BufferbloatGrade.A_PLUS
+            delta < 30.0 -> BufferbloatGrade.A
+            delta < 60.0 -> BufferbloatGrade.B
+            delta < 200.0 -> BufferbloatGrade.C
+            delta < 400.0 -> BufferbloatGrade.D
+            else -> BufferbloatGrade.F
+        }
     }
 
     /**

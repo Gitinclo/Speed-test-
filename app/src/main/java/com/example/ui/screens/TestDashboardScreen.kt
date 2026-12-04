@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,10 +31,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -41,7 +45,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,19 +58,27 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.export.SpeedTestShareExporter
 import com.example.data.network.BackendEndpoints
 import com.example.domain.math.SpeedMath
+import com.example.domain.model.BufferbloatGrade
+import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedTestUiState
 import com.example.domain.model.SpeedUnit
+import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
+import com.example.ui.components.BufferbloatCard
 import com.example.ui.components.ChartActiveSeries
 import com.example.ui.components.MetricTriadRow
 import com.example.ui.components.NetworkContextCard
 import com.example.ui.components.NetworkSwitchAlertCard
+import com.example.ui.components.QuickSettingsDialog
 import com.example.ui.components.RealtimeBandwidthChart
+import com.example.ui.components.ShareReportBottomSheet
 import com.example.ui.components.SpeedometerGauge
+import com.example.ui.components.TestLifecycleBar
 import com.example.ui.components.UnitTogglePill
 import com.example.ui.components.phaseAccentColor
 import com.example.ui.theme.AmberPulse
@@ -93,10 +109,20 @@ fun TestDashboardScreen(
     onConfirmMetered: () -> Unit,
     onDismissMetered: () -> Unit,
     onRefreshNetwork: () -> Unit,
+    onUpdateTestProfile: (ServerRegion, TestMode) -> Unit = { _, _ -> },
+    onUpdateExtendedProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var showQuickSettingsDialog by remember { mutableStateOf(false) }
+    var shareTargetRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
+
+    val shareableRecord: SpeedTestRecord? = when (uiState) {
+        is SpeedTestUiState.Completed -> uiState.record
+        is SpeedTestUiState.Idle -> uiState.lastRecord ?: recentRecords.firstOrNull()
+        else -> null
+    }
     val locationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
@@ -209,6 +235,49 @@ fun TestDashboardScreen(
         else -> 0
     }
 
+    val lifecycleStep = when (uiState) {
+        is SpeedTestUiState.ResolvingEdge -> 0
+        is SpeedTestUiState.TestingPing -> 1
+        is SpeedTestUiState.TestingDownload -> 2
+        is SpeedTestUiState.TestingUpload -> 3
+        is SpeedTestUiState.Completed -> 4
+        else -> -1
+    }
+
+    val loadedDownDisplay: Double? = when (uiState) {
+        is SpeedTestUiState.TestingDownload -> uiState.loadedPingMs
+        is SpeedTestUiState.TestingUpload -> uiState.loadedDownloadPingMs
+        is SpeedTestUiState.Completed -> uiState.record.loadedDownloadPingMs
+        else -> null
+    }
+    val loadedUpDisplay: Double? = when (uiState) {
+        is SpeedTestUiState.TestingUpload -> uiState.loadedPingMs
+        is SpeedTestUiState.Completed -> uiState.record.loadedUploadPingMs
+        else -> null
+    }
+    val bufferbloatGradeDisplay: BufferbloatGrade? = when (uiState) {
+        is SpeedTestUiState.Completed -> uiState.record.bufferbloatGrade
+            ?: SpeedMath.computeBufferbloatGrade(
+                idlePingMs = uiState.record.pingMs,
+                loadedDownloadPingMs = uiState.record.loadedDownloadPingMs,
+                loadedUploadPingMs = uiState.record.loadedUploadPingMs
+            )
+        is SpeedTestUiState.TestingDownload, is SpeedTestUiState.TestingUpload -> {
+            if (pingDisplay != null) {
+                SpeedMath.computeBufferbloatGrade(
+                    idlePingMs = pingDisplay,
+                    loadedDownloadPingMs = loadedDownDisplay,
+                    loadedUploadPingMs = loadedUpDisplay
+                )
+            } else {
+                null
+            }
+        }
+        else -> null
+    }
+    val isMeasuringLoaded = uiState is SpeedTestUiState.TestingDownload ||
+        uiState is SpeedTestUiState.TestingUpload
+
     val isWarmUp = when (uiState) {
         is SpeedTestUiState.TestingDownload -> uiState.isWarmUp
         is SpeedTestUiState.TestingUpload -> uiState.isWarmUp
@@ -239,9 +308,16 @@ fun TestDashboardScreen(
                         isConnected = uiState.networkEnv.isConnected,
                         isMetered = uiState.networkEnv.isMetered,
                         speedUnit = settings.speedUnit,
+                        canEditProfile = !uiState.isRunning,
+                        onOpenQuickSettings = { showQuickSettingsDialog = true },
                         onToggleUnit = onToggleUnit
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TestLifecycleBar(
+                        currentStep = lifecycleStep,
+                        modifier = Modifier.widthIn(max = 460.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
                     SpeedometerGauge(
                         displaySpeedMbps = gaugeSpeedMbps,
                         unit = settings.speedUnit,
@@ -259,6 +335,7 @@ fun TestDashboardScreen(
                         durationSeconds = settings.testDurationSeconds,
                         unit = settings.speedUnit,
                         activeSeries = activeChartSeries,
+                        warmUpMillis = settings.testMode.warmUpMillis,
                         modifier = Modifier.widthIn(max = 460.dp)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
@@ -268,6 +345,13 @@ fun TestDashboardScreen(
                         onAbortClick = onAbortClick,
                         modifier = Modifier.widthIn(max = 420.dp)
                     )
+                    if (shareableRecord != null && !uiState.isRunning) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ShareSummaryActionButton(
+                            onClick = { shareTargetRecord = shareableRecord },
+                            modifier = Modifier.widthIn(max = 420.dp)
+                        )
+                    }
                 }
 
                 Column(
@@ -310,10 +394,20 @@ fun TestDashboardScreen(
                         unit = settings.speedUnit,
                         activePhase = activePhaseIndex
                     )
+                    BufferbloatCard(
+                        idlePingMs = pingDisplay,
+                        loadedDownloadPingMs = loadedDownDisplay,
+                        loadedUploadPingMs = loadedUpDisplay,
+                        grade = bufferbloatGradeDisplay,
+                        isMeasuringLoaded = isMeasuringLoaded
+                    )
                     SessionDetailStrip(
                         uiState = uiState,
                         settings = settings,
-                        recentRecords = recentRecords
+                        recentRecords = recentRecords,
+                        onOpenQuickSettings = if (!uiState.isRunning) {
+                            { showQuickSettingsDialog = true }
+                        } else null
                     )
                 }
             }
@@ -331,6 +425,8 @@ fun TestDashboardScreen(
                             isConnected = uiState.networkEnv.isConnected,
                             isMetered = uiState.networkEnv.isMetered,
                             speedUnit = settings.speedUnit,
+                            canEditProfile = !uiState.isRunning,
+                            onOpenQuickSettings = { showQuickSettingsDialog = true },
                             onToggleUnit = onToggleUnit
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -366,6 +462,8 @@ fun TestDashboardScreen(
                             }
                         }
 
+                        TestLifecycleBar(currentStep = lifecycleStep)
+                        Spacer(modifier = Modifier.height(10.dp))
                         SpeedometerGauge(
                             displaySpeedMbps = gaugeSpeedMbps,
                             unit = settings.speedUnit,
@@ -382,7 +480,8 @@ fun TestDashboardScreen(
                             uploadSamples = uploadChartSamples,
                             durationSeconds = settings.testDurationSeconds,
                             unit = settings.speedUnit,
-                            activeSeries = activeChartSeries
+                            activeSeries = activeChartSeries,
+                            warmUpMillis = settings.testMode.warmUpMillis
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         MetricTriadRow(
@@ -394,10 +493,21 @@ fun TestDashboardScreen(
                             activePhase = activePhaseIndex
                         )
                         Spacer(modifier = Modifier.height(12.dp))
+                        BufferbloatCard(
+                            idlePingMs = pingDisplay,
+                            loadedDownloadPingMs = loadedDownDisplay,
+                            loadedUploadPingMs = loadedUpDisplay,
+                            grade = bufferbloatGradeDisplay,
+                            isMeasuringLoaded = isMeasuringLoaded
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
                         SessionDetailStrip(
                             uiState = uiState,
                             settings = settings,
-                            recentRecords = recentRecords
+                            recentRecords = recentRecords,
+                            onOpenQuickSettings = if (!uiState.isRunning) {
+                                { showQuickSettingsDialog = true }
+                            } else null
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         PrimaryTestActionButton(
@@ -405,6 +515,12 @@ fun TestDashboardScreen(
                             onStartClick = onStartClick,
                             onAbortClick = onAbortClick
                         )
+                        if (shareableRecord != null && !uiState.isRunning) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            ShareSummaryActionButton(
+                                onClick = { shareTargetRecord = shareableRecord }
+                            )
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
                     }
                 }
@@ -495,6 +611,71 @@ fun TestDashboardScreen(
             }
         }
     }
+
+    if (showQuickSettingsDialog) {
+        QuickSettingsDialog(
+            initialRegion = settings.serverRegion,
+            initialMode = settings.testMode,
+            initialDataCapMb = settings.dataCapMb,
+            initialSaveHistory = settings.saveHistoryEnabled,
+            onDismiss = { showQuickSettingsDialog = false },
+            onApply = { region, mode ->
+                showQuickSettingsDialog = false
+                if (onUpdateExtendedProfile == null) {
+                    onUpdateTestProfile(region, mode)
+                }
+            },
+            onApplyProfile = onUpdateExtendedProfile?.let { handler ->
+                { region, mode, capMb, saveHistory ->
+                    showQuickSettingsDialog = false
+                    handler(region, mode, capMb, saveHistory)
+                }
+            }
+        )
+    }
+
+    val recordToShare = shareTargetRecord
+    if (recordToShare != null) {
+        ShareReportBottomSheet(
+            record = recordToShare,
+            unit = settings.speedUnit,
+            onDismiss = { shareTargetRecord = null },
+            onShareImage = {
+                shareTargetRecord = null
+                scope.launch {
+                    val result = SpeedTestShareExporter.shareAsImage(
+                        context = context,
+                        record = recordToShare,
+                        unit = settings.speedUnit,
+                        serverRegion = settings.serverRegion,
+                        testMode = settings.testMode
+                    )
+                    result.onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.error_share_failed, err.message ?: "error")
+                        )
+                    }
+                }
+            },
+            onShareJson = {
+                shareTargetRecord = null
+                scope.launch {
+                    val result = SpeedTestShareExporter.shareAsJson(
+                        context = context,
+                        record = recordToShare,
+                        unit = settings.speedUnit,
+                        serverRegion = settings.serverRegion,
+                        testMode = settings.testMode
+                    )
+                    result.onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.error_share_failed, err.message ?: "error")
+                        )
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -502,6 +683,8 @@ private fun DashboardHeader(
     isConnected: Boolean,
     isMetered: Boolean,
     speedUnit: SpeedUnit,
+    canEditProfile: Boolean,
+    onOpenQuickSettings: () -> Unit,
     onToggleUnit: () -> Unit
 ) {
     val dotColor = when {
@@ -528,7 +711,57 @@ private fun DashboardHeader(
                 color = InkPrimary
             )
         }
-        UnitTogglePill(speedUnit = speedUnit, onToggle = onToggleUnit)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(
+                onClick = onOpenQuickSettings,
+                enabled = canEditProfile,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(CardElevated)
+                    .border(1.dp, GraphiteBorder, CircleShape)
+                    .testTag("open_settings_dialog_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = stringResource(R.string.cd_open_quick_settings),
+                    tint = if (canEditProfile) ElectricCyan else SlateMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            UnitTogglePill(speedUnit = speedUnit, onToggle = onToggleUnit)
+        }
+    }
+}
+
+@Composable
+private fun ShareSummaryActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .minimumInteractiveComponentSize()
+            .testTag("share_result_button")
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Share,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.action_share_summary),
+            style = MaterialTheme.typography.titleMedium
+        )
     }
 }
 
@@ -596,7 +829,8 @@ private fun PrimaryTestActionButton(
 private fun SessionDetailStrip(
     uiState: SpeedTestUiState,
     settings: UserSettings,
-    recentRecords: List<SpeedTestRecord>
+    recentRecords: List<SpeedTestRecord>,
+    onOpenQuickSettings: (() -> Unit)? = null
 ) {
     val bytesUsed = when (uiState) {
         is SpeedTestUiState.TestingDownload -> uiState.bytesTransferred
@@ -604,49 +838,95 @@ private fun SessionDetailStrip(
         is SpeedTestUiState.Completed -> uiState.record.bytesTransferred
         else -> null
     }
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(CardElevated)
-            .border(1.dp, GraphiteBorder, RoundedCornerShape(12.dp))
+    val baseModifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .background(CardElevated)
+        .border(1.dp, GraphiteBorder, RoundedCornerShape(12.dp))
+    val capText = if (settings.dataCapMb > 0) " • ${settings.dataCapMb}MB cap" else ""
+    val isPrivate = !settings.saveHistoryEnabled ||
+        (uiState is SpeedTestUiState.Completed && !uiState.savedToHistory)
+    val wasCapped = uiState is SpeedTestUiState.Completed && uiState.record.cappedByDataLimit
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = (if (onOpenQuickSettings != null) baseModifier.clickable(onClick = onOpenQuickSettings) else baseModifier)
             .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag("session_profile_strip")
     ) {
-        Text(
-            text = stringResource(
-                R.string.label_streams_summary,
-                settings.parallelStreams,
-                settings.testDurationSeconds
-            ),
-            style = MaterialTheme.typography.labelLarge,
-            color = SlateMuted
-        )
-        if (bytesUsed != null && bytesUsed > 0L) {
-            val mbUsed = String.format(Locale.US, "%.1f", bytesUsed / 1_000_000.0)
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Text(
-                text = stringResource(R.string.label_data_used_fmt, mbUsed),
+                text = "${settings.testMode.displayName} • ${settings.serverRegion.code} • ${settings.parallelStreams}x / ${settings.testDurationSeconds}s$capText",
                 style = MaterialTheme.typography.labelLarge,
-                color = ElectricCyan
+                color = SlateMuted,
+                modifier = Modifier.weight(1f)
             )
-        } else if (recentRecords.isNotEmpty()) {
-            val last = recentRecords.first()
-            val lastDown = String.format(
-                Locale.US,
-                "%.1f",
-                SpeedMath.convertMbpsForUnit(last.downloadMbps, settings.speedUnit)
-            )
-            val unitText = if (settings.speedUnit == SpeedUnit.MBPS) {
-                stringResource(R.string.unit_mbps)
-            } else {
-                stringResource(R.string.unit_mb_per_sec)
+            if (bytesUsed != null && bytesUsed > 0L) {
+                val mbUsed = String.format(Locale.US, "%.1f", bytesUsed / 1_000_000.0)
+                Text(
+                    text = stringResource(R.string.label_data_used_fmt, mbUsed),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ElectricCyan
+                )
+            } else if (recentRecords.isNotEmpty()) {
+                val last = recentRecords.first()
+                val lastDown = String.format(
+                    Locale.US,
+                    "%.1f",
+                    SpeedMath.convertMbpsForUnit(last.downloadMbps, settings.speedUnit)
+                )
+                val unitText = if (settings.speedUnit == SpeedUnit.MBPS) {
+                    stringResource(R.string.unit_mbps)
+                } else {
+                    stringResource(R.string.unit_mb_per_sec)
+                }
+                Text(
+                    text = "Prev: $lastDown $unitText",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = SlateMuted
+                )
             }
-            Text(
-                text = "Prev: $lastDown $unitText",
-                style = MaterialTheme.typography.labelLarge,
-                color = SlateMuted
-            )
+        }
+
+        if (isPrivate || wasCapped) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isPrivate) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(ObsidianBg)
+                            .border(1.dp, ElectricCyan.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("private_mode_badge")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.badge_private_run),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricCyan
+                        )
+                    }
+                }
+                if (wasCapped) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(ObsidianBg)
+                            .border(1.dp, AmberPulse.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("data_cap_hit_badge")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.badge_data_cap_hit),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberPulse
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -68,6 +68,12 @@ class ConnectivityMonitor(private val context: Context) {
             null
         }
 
+        val wifiMetrics = if (transport == NetworkTransport.WIFI) {
+            captureWifiLinkMetrics()
+        } else {
+            null
+        }
+
         return NetworkEnvironment(
             transport = transport,
             isConnected = hasInternet,
@@ -75,6 +81,9 @@ class ConnectivityMonitor(private val context: Context) {
             isValidated = isValidated,
             isVpn = isVpn,
             wifiSsid = ssid,
+            wifiRssiDbm = wifiMetrics?.rssiDbm,
+            wifiLinkSpeedMbps = wifiMetrics?.linkSpeedMbps,
+            wifiFrequencyMhz = wifiMetrics?.frequencyMhz,
             hasLocationPermission = locationGranted,
             networkHandle = activeNetwork.networkHandle
         )

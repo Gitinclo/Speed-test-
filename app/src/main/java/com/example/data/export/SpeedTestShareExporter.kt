@@ -1,0 +1,582 @@
+package com.example.data.export
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import androidx.core.content.FileProvider
+import com.example.domain.math.SpeedMath
+import com.example.domain.model.ServerRegion
+import com.example.domain.model.SpeedTestRecord
+import com.example.domain.model.SpeedUnit
+import com.example.domain.model.TestMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.roundToInt
+
+@Serializable
+data class SpeedTestExportPayload(
+    val schemaVersion: String = "1.0",
+    val generator: String = "PulseNet Android",
+    val exportedAtIso: String,
+    val measuredAtIso: String,
+    val timestampMillis: Long,
+    val displayUnit: String,
+    val testMode: String,
+    val serverRegion: String,
+    val networkType: String,
+    val wifiSsid: String?,
+    val ispName: String,
+    val serverHost: String,
+    val edgeColo: String?,
+    val downloadMbps: Double,
+    val uploadMbps: Double,
+    val downloadMBPerSec: Double,
+    val uploadMBPerSec: Double,
+    val pingMs: Double,
+    val jitterMs: Double,
+    val loadedDownloadPingMs: Double? = null,
+    val loadedUploadPingMs: Double? = null,
+    val bufferbloatGrade: String? = null,
+    val bytesTransferred: Long,
+    val parallelStreams: Int,
+    val durationSeconds: Int,
+    val isBackgroundCheck: Boolean,
+    val cappedByDataLimit: Boolean = false
+)
+
+/**
+ * Generates shareable PNG telemetry summary cards and pretty-printed JSON reports in the app's
+ * cache directory and exports them through [FileProvider] without requiring storage permissions.
+ */
+object SpeedTestShareExporter {
+
+    private const val SHARE_SUBDIR = "shared_reports"
+    private const val IMAGE_WIDTH = 1080
+    private const val IMAGE_HEIGHT = 1350
+
+    private val prettyJson = Json {
+        prettyPrint = true
+        encodeDefaults = true
+    }
+
+    fun buildSummaryJson(
+        record: SpeedTestRecord,
+        unit: SpeedUnit,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): String {
+        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val payload = SpeedTestExportPayload(
+            exportedAtIso = isoFormat.format(Date()),
+            measuredAtIso = isoFormat.format(Date(record.timestampMillis)),
+            timestampMillis = record.timestampMillis,
+            displayUnit = if (unit == SpeedUnit.MBPS) "Mbps" else "MB/s",
+            testMode = testMode.displayName,
+            serverRegion = "${serverRegion.displayName} (${serverRegion.code})",
+            networkType = record.networkType,
+            wifiSsid = record.wifiSsid,
+            ispName = record.ispName,
+            serverHost = record.serverHost,
+            edgeColo = record.edgeColo,
+            downloadMbps = round2(record.downloadMbps),
+            uploadMbps = round2(record.uploadMbps),
+            downloadMBPerSec = round2(SpeedMath.convertMbpsForUnit(record.downloadMbps, SpeedUnit.MB_PER_SEC)),
+            uploadMBPerSec = round2(SpeedMath.convertMbpsForUnit(record.uploadMbps, SpeedUnit.MB_PER_SEC)),
+            pingMs = round2(record.pingMs),
+            jitterMs = round2(record.jitterMs),
+            loadedDownloadPingMs = record.loadedDownloadPingMs?.let { round2(it) },
+            loadedUploadPingMs = record.loadedUploadPingMs?.let { round2(it) },
+            bufferbloatGrade = record.bufferbloatGrade?.code,
+            bytesTransferred = record.bytesTransferred,
+            parallelStreams = record.parallelStreams,
+            durationSeconds = record.durationSeconds,
+            isBackgroundCheck = record.isBackgroundCheck,
+            cappedByDataLimit = record.cappedByDataLimit
+        )
+        return prettyJson.encodeToString(payload)
+    }
+
+    fun renderSummaryBitmap(
+        record: SpeedTestRecord,
+        unit: SpeedUnit,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): Bitmap {
+        val bitmap = Bitmap.createBitmap(IMAGE_WIDTH, IMAGE_HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val bgObsidian = 0xFF070B12.toInt()
+        val cardSurface = 0xFF0F172A.toInt()
+        val cardInner = 0xFF152036.toInt()
+        val borderColor = 0xFF26334D.toInt()
+        val cyan = 0xFF00E5FF.toInt()
+        val emerald = 0xFF10B981.toInt()
+        val amber = 0xFFF59E0B.toInt()
+        val inkPrimary = 0xFFF1F5F9.toInt()
+        val slateMuted = 0xFF94A3B8.toInt()
+        val slateDim = 0xFF64748B.toInt()
+
+        // 1. Dark Obsidian backdrop with subtle ambient cyan radial glow
+        canvas.drawColor(bgObsidian)
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                IMAGE_WIDTH * 0.5f,
+                220f,
+                620f,
+                intArrayOf(0x3000E5FF, 0x00070B12),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, IMAGE_WIDTH.toFloat(), IMAGE_HEIGHT.toFloat(), glowPaint)
+
+        // 2. Outer card container
+        val cardRect = RectF(48f, 48f, IMAGE_WIDTH - 48f, IMAGE_HEIGHT - 48f)
+        val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardSurface }
+        val cardStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderColor
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        canvas.drawRoundRect(cardRect, 42f, 42f, cardFillPaint)
+        canvas.drawRoundRect(cardRect, 42f, 42f, cardStrokePaint)
+
+        // 3. Header: Brand + Date + Test Mode / Region pill
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cyan }
+        canvas.drawCircle(112f, 128f, 12f, dotPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkPrimary
+            textSize = 54f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText("PulseNet", 142f, 146f, titlePaint)
+
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateMuted
+            textSize = 26f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        }
+        val dateStr = SimpleDateFormat("yyyy-MM-dd  HH:mm", Locale.US)
+            .format(Date(record.timestampMillis))
+        canvas.drawText("TELEMETRY REPORT  •  $dateStr", 100f, 198f, subtitlePaint)
+
+        // Mode + Region pill on top right
+        val pillText = "${testMode.displayName.uppercase(Locale.US)} • ${serverRegion.code}"
+        val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = cyan
+            textSize = 24f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val pillWidth = pillTextPaint.measureText(pillText) + 48f
+        val pillRect = RectF(IMAGE_WIDTH - 96f - pillWidth, 96f, IMAGE_WIDTH - 96f, 154f)
+        val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x2200E5FF }
+        val pillStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x8000E5FF.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        canvas.drawRoundRect(pillRect, 29f, 29f, pillBgPaint)
+        canvas.drawRoundRect(pillRect, 29f, 29f, pillStrokePaint)
+        canvas.drawText(pillText, pillRect.left + 24f, pillRect.top + 38f, pillTextPaint)
+
+        // 4. Primary Download & Upload Hero Boxes
+        val unitLabel = if (unit == SpeedUnit.MBPS) "Mbps" else "MB/s"
+        val downDisplay = SpeedMath.convertMbpsForUnit(record.downloadMbps, unit)
+        val upDisplay = SpeedMath.convertMbpsForUnit(record.uploadMbps, unit)
+        val downStr = String.format(Locale.US, "%.1f", downDisplay)
+        val upStr = String.format(Locale.US, "%.1f", upDisplay)
+
+        val heroTop = 250f
+        val heroHeight = 310f
+        val gap = 28f
+        val boxWidth = (IMAGE_WIDTH - 192f - gap) / 2f
+
+        drawHeroSpeedCard(
+            canvas = canvas,
+            rect = RectF(96f, heroTop, 96f + boxWidth, heroTop + heroHeight),
+            label = "DOWNLOAD",
+            value = downStr,
+            unit = unitLabel,
+            accentColor = cyan,
+            progressFraction = SpeedMath.speedToGaugeProgress(record.downloadMbps),
+            cardBg = cardInner,
+            border = borderColor,
+            inkPrimary = inkPrimary,
+            slateMuted = slateMuted
+        )
+
+        drawHeroSpeedCard(
+            canvas = canvas,
+            rect = RectF(96f + boxWidth + gap, heroTop, IMAGE_WIDTH - 96f, heroTop + heroHeight),
+            label = "UPLOAD",
+            value = upStr,
+            unit = unitLabel,
+            accentColor = emerald,
+            progressFraction = SpeedMath.speedToGaugeProgress(record.uploadMbps),
+            cardBg = cardInner,
+            border = borderColor,
+            inkPrimary = inkPrimary,
+            slateMuted = slateMuted
+        )
+
+        // 5. Secondary Latency & Data Row (Ping, Jitter, Data Used)
+        val secTop = heroTop + heroHeight + 30f
+        val secHeight = 165f
+        val thirdW = (IMAGE_WIDTH - 192f - gap * 2f) / 3f
+        val mbUsed = String.format(Locale.US, "%.1f", record.bytesTransferred / 1_000_000.0)
+
+        drawSmallMetricBox(
+            canvas = canvas,
+            rect = RectF(96f, secTop, 96f + thirdW, secTop + secHeight),
+            label = "PING",
+            value = String.format(Locale.US, "%.1f", record.pingMs),
+            unit = "ms",
+            accentColor = cyan,
+            cardBg = cardInner,
+            border = borderColor,
+            inkPrimary = inkPrimary,
+            slateMuted = slateMuted
+        )
+        drawSmallMetricBox(
+            canvas = canvas,
+            rect = RectF(96f + thirdW + gap, secTop, 96f + thirdW * 2 + gap, secTop + secHeight),
+            label = "JITTER",
+            value = String.format(Locale.US, "±%.1f", record.jitterMs),
+            unit = "ms",
+            accentColor = amber,
+            cardBg = cardInner,
+            border = borderColor,
+            inkPrimary = inkPrimary,
+            slateMuted = slateMuted
+        )
+        drawSmallMetricBox(
+            canvas = canvas,
+            rect = RectF(96f + (thirdW + gap) * 2, secTop, IMAGE_WIDTH - 96f, secTop + secHeight),
+            label = "PAYLOAD",
+            value = mbUsed,
+            unit = "MB",
+            accentColor = emerald,
+            cardBg = cardInner,
+            border = borderColor,
+            inkPrimary = inkPrimary,
+            slateMuted = slateMuted
+        )
+
+        // 6. Detailed Network & Benchmark Metadata Card
+        val metaTop = secTop + secHeight + 34f
+        val metaBottom = IMAGE_HEIGHT - 120f
+        val metaRect = RectF(96f, metaTop, IMAGE_WIDTH - 96f, metaBottom)
+        val innerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardInner }
+        canvas.drawRoundRect(metaRect, 28f, 28f, innerFill)
+        canvas.drawRoundRect(metaRect, 28f, 28f, cardStrokePaint)
+
+        val loadedSummary = buildString {
+            record.bufferbloatGrade?.let { append("Grade ${it.code} • ") }
+            val dl = record.loadedDownloadPingMs?.let { String.format(Locale.US, "↓%.0fms", it) }
+            val ul = record.loadedUploadPingMs?.let { String.format(Locale.US, "↑%.0fms", it) }
+            val parts = listOfNotNull(dl, ul)
+            if (parts.isEmpty()) append("Not measured") else append(parts.joinToString(" "))
+        }
+        val rows = listOf(
+            "Network" to (record.wifiSsid?.let { "${record.networkType} ($it)" } ?: record.networkType),
+            "ISP" to record.ispName,
+            "Server Region" to "${serverRegion.displayName} (${serverRegion.code})",
+            "Server Host" to record.serverHost,
+            "Bufferbloat" to loadedSummary,
+            "Profile" to "${testMode.displayName} • ${record.parallelStreams} HTTP/2 streams • ${record.durationSeconds}s"
+        )
+
+        val rowLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateMuted
+            textSize = 27f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        val rowValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkPrimary
+            textSize = 27f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+        }
+        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderColor
+            strokeWidth = 1.5f
+        }
+
+        val rowSpacing = (metaRect.height() - 48f) / rows.size
+        rows.forEachIndexed { idx, (label, rawValue) ->
+            val y = metaRect.top + 56f + idx * rowSpacing
+            canvas.drawText(label, metaRect.left + 32f, y, rowLabelPaint)
+            val truncated = if (rawValue.length > 34) rawValue.take(31) + "..." else rawValue
+            canvas.drawText(truncated, metaRect.right - 32f, y, rowValuePaint)
+            if (idx < rows.lastIndex) {
+                val divY = y + rowSpacing * 0.34f
+                canvas.drawLine(metaRect.left + 32f, divY, metaRect.right - 32f, divY, dividerPaint)
+            }
+        }
+
+        // Footer watermark
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateDim
+            textSize = 22f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            "Generated by PulseNet • Multi-Stream HTTP/2 Speed Benchmark",
+            IMAGE_WIDTH / 2f,
+            IMAGE_HEIGHT - 74f,
+            footerPaint
+        )
+
+        return bitmap
+    }
+
+    private fun drawHeroSpeedCard(
+        canvas: Canvas,
+        rect: RectF,
+        label: String,
+        value: String,
+        unit: String,
+        accentColor: Int,
+        progressFraction: Float,
+        cardBg: Int,
+        border: Int,
+        inkPrimary: Int,
+        slateMuted: Int
+    ) {
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardBg }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = border
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+        }
+        canvas.drawRoundRect(rect, 28f, 28f, fill)
+        canvas.drawRoundRect(rect, 28f, 28f, stroke)
+
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            textSize = 26f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.08f
+        }
+        canvas.drawText(label, rect.left + 32f, rect.top + 54f, labelPaint)
+
+        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkPrimary
+            textSize = if (value.length > 5) 80f else 94f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        canvas.drawText(value, rect.left + 32f, rect.top + 174f, valuePaint)
+
+        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateMuted
+            textSize = 28f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        canvas.drawText(unit, rect.left + 32f, rect.top + 220f, unitPaint)
+
+        // Proportional progress bar
+        val barLeft = rect.left + 32f
+        val barRight = rect.right - 32f
+        val barTop = rect.bottom - 48f
+        val barBottom = rect.bottom - 30f
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = border }
+        canvas.drawRoundRect(RectF(barLeft, barTop, barRight, barBottom), 9f, 9f, trackPaint)
+
+        val fillW = ((barRight - barLeft) * progressFraction.coerceIn(0.06f, 1f))
+        val barFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                barLeft,
+                barTop,
+                barLeft + fillW,
+                barTop,
+                (accentColor and 0x00FFFFFF) or 0x66000000,
+                accentColor,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(RectF(barLeft, barTop, barLeft + fillW, barBottom), 9f, 9f, barFillPaint)
+    }
+
+    private fun drawSmallMetricBox(
+        canvas: Canvas,
+        rect: RectF,
+        label: String,
+        value: String,
+        unit: String,
+        accentColor: Int,
+        cardBg: Int,
+        border: Int,
+        inkPrimary: Int,
+        slateMuted: Int
+    ) {
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardBg }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = border
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        canvas.drawRoundRect(rect, 24f, 24f, fill)
+        canvas.drawRoundRect(rect, 24f, 24f, stroke)
+
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            textSize = 22f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.08f
+        }
+        canvas.drawText(label, rect.left + 26f, rect.top + 44f, labelPaint)
+
+        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkPrimary
+            textSize = 46f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        canvas.drawText(value, rect.left + 26f, rect.top + 108f, valuePaint)
+
+        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateMuted
+            textSize = 22f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        canvas.drawText(unit, rect.left + 26f, rect.top + 142f, unitPaint)
+    }
+
+    fun writeJsonFile(
+        context: Context,
+        record: SpeedTestRecord,
+        unit: SpeedUnit,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): File {
+        val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
+        val file = File(dir, "pulsenet_report_${record.timestampMillis}.json")
+        file.writeText(buildSummaryJson(record, unit, serverRegion, testMode), Charsets.UTF_8)
+        return file
+    }
+
+    fun writeImageFile(
+        context: Context,
+        record: SpeedTestRecord,
+        unit: SpeedUnit,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): File {
+        val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
+        val file = File(dir, "pulsenet_summary_${record.timestampMillis}.png")
+        val bitmap = renderSummaryBitmap(record, unit, serverRegion, testMode)
+        try {
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        } finally {
+            bitmap.recycle()
+        }
+        return file
+    }
+
+    fun buildShareChooserIntent(
+        context: Context,
+        file: File,
+        mimeType: String,
+        record: SpeedTestRecord,
+        unit: SpeedUnit
+    ): Intent {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val unitLabel = if (unit == SpeedUnit.MBPS) "Mbps" else "MB/s"
+        val down = String.format(
+            Locale.US,
+            "%.1f",
+            SpeedMath.convertMbpsForUnit(record.downloadMbps, unit)
+        )
+        val up = String.format(
+            Locale.US,
+            "%.1f",
+            SpeedMath.convertMbpsForUnit(record.uploadMbps, unit)
+        )
+        val ping = String.format(Locale.US, "%.1f", record.pingMs)
+        val summaryLine = "PulseNet Speed Test: ↓ $down $unitLabel | ↑ $up $unitLabel | Ping $ping ms (${record.ispName})"
+
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "PulseNet Speed Test Summary")
+            putExtra(Intent.EXTRA_TEXT, summaryLine)
+            clipData = ClipData.newRawUri("PulseNet Speed Test Report", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(sendIntent, "Share Speed Test Report").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    suspend fun shareAsImage(
+        context: Context,
+        record: SpeedTestRecord,
+        unit: SpeedUnit,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): Result<Unit> = runCatching {
+        val file = withContext(Dispatchers.IO) {
+            writeImageFile(context, record, unit, serverRegion, testMode)
+        }
+        val chooser = buildShareChooserIntent(
+            context = context,
+            file = file,
+            mimeType = "image/png",
+            record = record,
+            unit = unit
+        )
+        withContext(Dispatchers.Main) {
+            context.startActivity(chooser)
+        }
+    }
+
+    suspend fun shareAsJson(
+        context: Context,
+        record: SpeedTestRecord,
+        unit: SpeedUnit,
+        serverRegion: ServerRegion,
+        testMode: TestMode
+    ): Result<Unit> = runCatching {
+        val file = withContext(Dispatchers.IO) {
+            writeJsonFile(context, record, unit, serverRegion, testMode)
+        }
+        val chooser = buildShareChooserIntent(
+            context = context,
+            file = file,
+            mimeType = "application/json",
+            record = record,
+            unit = unit
+        )
+        withContext(Dispatchers.Main) {
+            context.startActivity(chooser)
+        }
+    }
+
+    private fun round2(value: Double): Double = (value * 100.0).roundToInt() / 100.0
+}

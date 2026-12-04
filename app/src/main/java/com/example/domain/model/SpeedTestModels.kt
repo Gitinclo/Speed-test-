@@ -10,6 +10,113 @@ enum class BackendMode {
     CUSTOM
 }
 
+enum class BufferbloatGrade(
+    val code: String,
+    val title: String,
+    val impactNote: String
+) {
+    A_PLUS(
+        code = "A+",
+        title = "Zero Bloat",
+        impactNote = "Ideal for competitive gaming, VoIP & 4K video calls under full load."
+    ),
+    A(
+        code = "A",
+        title = "Low Bloat",
+        impactNote = "Responsive under heavy load; video calls and gaming stay smooth."
+    ),
+    B(
+        code = "B",
+        title = "Moderate Bloat",
+        impactNote = "Minor latency spikes during big downloads; generally solid for calls."
+    ),
+    C(
+        code = "C",
+        title = "Noticeable Bloat",
+        impactNote = "Latency rises sharply under load; gaming/VoIP may lag during downloads."
+    ),
+    D(
+        code = "D",
+        title = "High Bloat",
+        impactNote = "Router queues saturate under load; enable SQM/QoS on your router."
+    ),
+    F(
+        code = "F",
+        title = "Severe Bloat",
+        impactNote = "Heavy queue congestion causes severe lag spikes when link is busy."
+    );
+
+    companion object {
+        fun fromCode(code: String?): BufferbloatGrade? = entries.firstOrNull {
+            it.name.equals(code, ignoreCase = true) || it.code.equals(code, ignoreCase = true)
+        }
+    }
+}
+
+enum class ServerRegion(
+    val displayName: String,
+    val code: String,
+    val subtitle: String,
+    val queryParam: String
+) {
+    AUTO(
+        displayName = "Auto (Nearest Edge)",
+        code = "AUTO",
+        subtitle = "Global Anycast lowest-latency routing",
+        queryParam = "auto"
+    ),
+    US_EAST(
+        displayName = "US East (Ashburn)",
+        code = "IAD",
+        subtitle = "North America East Coast hub",
+        queryParam = "us-east"
+    ),
+    EU_CENTRAL(
+        displayName = "Europe (Frankfurt)",
+        code = "FRA",
+        subtitle = "Central European IX peering",
+        queryParam = "eu-central"
+    ),
+    AP_SOUTH(
+        displayName = "Asia South (Mumbai)",
+        code = "BOM",
+        subtitle = "India West regional edge",
+        queryParam = "ap-south"
+    ),
+    AP_SOUTHEAST(
+        displayName = "Asia Pacific (Singapore)",
+        code = "SIN",
+        subtitle = "Southeast Asia subsea gateway",
+        queryParam = "ap-southeast"
+    )
+}
+
+enum class TestMode(
+    val displayName: String,
+    val description: String,
+    val parallelStreams: Int,
+    val durationSeconds: Int,
+    val pingProbes: Int,
+    val warmUpMillis: Long
+) {
+    QUICK(
+        displayName = "Quick",
+        description = "Fast check • 4 streams • 10s • 10 pings",
+        parallelStreams = 4,
+        durationSeconds = 10,
+        pingProbes = 10,
+        warmUpMillis = 1_000L
+    ),
+    THOROUGH(
+        displayName = "Thorough",
+        description = "Deep saturation • 8 streams • 15s • 20 pings",
+        parallelStreams = 8,
+        durationSeconds = 15,
+        pingProbes = 20,
+        warmUpMillis = 2_000L
+    )
+}
+
 enum class NetworkTransport {
     WIFI,
     CELLULAR,
@@ -22,8 +129,12 @@ data class UserSettings(
     val speedUnit: SpeedUnit = SpeedUnit.MBPS,
     val backendMode: BackendMode = BackendMode.CLOUDFLARE,
     val customBaseUrl: String = "",
+    val serverRegion: ServerRegion = ServerRegion.AUTO,
+    val testMode: TestMode = TestMode.QUICK,
     val parallelStreams: Int = 6,
     val testDurationSeconds: Int = 12,
+    val dataCapMb: Int = 0, // 0 = Unlimited
+    val saveHistoryEnabled: Boolean = true,
     val monitorIntervalHours: Int = 0,
     val wifiOnlyBackground: Boolean = true,
     val notifyOnSlowSpeed: Boolean = false,
@@ -39,6 +150,9 @@ data class NetworkEnvironment(
     val isValidated: Boolean = false,
     val isVpn: Boolean = false,
     val wifiSsid: String? = null,
+    val wifiRssiDbm: Int? = null,
+    val wifiLinkSpeedMbps: Int? = null,
+    val wifiFrequencyMhz: Int? = null,
     val hasLocationPermission: Boolean = false,
     val networkHandle: Long = -1L
 )
@@ -110,12 +224,16 @@ data class SpeedTestRecord(
     val edgeColo: String?,
     val pingMs: Double,
     val jitterMs: Double,
+    val loadedDownloadPingMs: Double? = null,
+    val loadedUploadPingMs: Double? = null,
+    val bufferbloatGrade: BufferbloatGrade? = null,
     val downloadMbps: Double,
     val uploadMbps: Double,
     val bytesTransferred: Long,
     val parallelStreams: Int,
     val durationSeconds: Int,
-    val isBackgroundCheck: Boolean
+    val isBackgroundCheck: Boolean,
+    val cappedByDataLimit: Boolean = false
 )
 
 sealed interface SpeedTestUiState {
@@ -156,6 +274,7 @@ sealed interface SpeedTestUiState {
         val liveSpeedMbps: Double,
         val pingMs: Double,
         val jitterMs: Double,
+        val loadedPingMs: Double? = null,
         val samples: List<SpeedSample>,
         val bytesTransferred: Long,
         val isWarmUp: Boolean
@@ -169,6 +288,8 @@ sealed interface SpeedTestUiState {
         val downloadMbps: Double,
         val pingMs: Double,
         val jitterMs: Double,
+        val loadedDownloadPingMs: Double? = null,
+        val loadedPingMs: Double? = null,
         val samples: List<SpeedSample>,
         val downloadSamples: List<SpeedSample> = emptyList(),
         val bytesTransferred: Long,
@@ -180,7 +301,8 @@ sealed interface SpeedTestUiState {
         override val edgeMetadata: EdgeMetadata,
         val record: SpeedTestRecord,
         val downloadSamples: List<SpeedSample>,
-        val uploadSamples: List<SpeedSample>
+        val uploadSamples: List<SpeedSample>,
+        val savedToHistory: Boolean = true
     ) : SpeedTestUiState
 
     data class InterruptedOrError(

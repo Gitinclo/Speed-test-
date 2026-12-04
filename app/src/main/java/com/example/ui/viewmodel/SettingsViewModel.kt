@@ -10,7 +10,9 @@ import com.example.data.network.SpeedTestEngine
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BackendMode
 import com.example.domain.model.NetworkHealthLog
+import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
+import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
 import com.example.worker.BackgroundMonitorScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -93,6 +95,46 @@ class SettingsViewModel(
     fun setTestDurationSeconds(seconds: Int) {
         viewModelScope.launch {
             settingsRepository.setTestDurationSeconds(seconds)
+        }
+    }
+
+    fun setServerRegion(region: ServerRegion) {
+        viewModelScope.launch {
+            settingsRepository.setServerRegion(region)
+        }
+    }
+
+    fun setTestMode(mode: TestMode) {
+        viewModelScope.launch {
+            settingsRepository.setTestMode(mode)
+        }
+    }
+
+    fun setDataCapMb(capMb: Int) {
+        viewModelScope.launch {
+            settingsRepository.setDataCapMb(capMb)
+        }
+    }
+
+    fun setSaveHistoryEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setSaveHistoryEnabled(enabled)
+        }
+    }
+
+    fun updateTestProfile(
+        region: ServerRegion,
+        mode: TestMode,
+        dataCapMb: Int? = null,
+        saveHistoryEnabled: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            settingsRepository.updateTestProfile(
+                region = region,
+                mode = mode,
+                dataCapMb = dataCapMb,
+                saveHistoryEnabled = saveHistoryEnabled
+            )
         }
     }
 

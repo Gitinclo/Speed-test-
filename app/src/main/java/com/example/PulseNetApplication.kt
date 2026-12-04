@@ -8,8 +8,10 @@ import com.example.data.local.PulseNetDatabase
 import com.example.data.local.SettingsRepository
 import com.example.data.local.pulseNetDataStore
 import com.example.data.network.ConnectivityMonitor
+import com.example.data.network.LatencyTracker
 import com.example.data.network.SpeedTestEngine
 import com.example.worker.BackgroundMonitorScheduler
+import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AppContainer(context: Context) {
@@ -21,7 +23,11 @@ class AppContainer(context: Context) {
     }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext.pulseNetDataStore) }
     val connectivityMonitor: ConnectivityMonitor by lazy { ConnectivityMonitor(appContext) }
-    val speedTestEngine: SpeedTestEngine by lazy { SpeedTestEngine() }
+    val okHttpClient: OkHttpClient by lazy { SpeedTestEngine.defaultOkHttpClient() }
+    val latencyTracker: LatencyTracker by lazy { LatencyTracker(okHttpClient = okHttpClient) }
+    val speedTestEngine: SpeedTestEngine by lazy {
+        SpeedTestEngine(okHttpClient = okHttpClient, latencyTracker = latencyTracker)
+    }
     val backgroundMonitorScheduler: BackgroundMonitorScheduler by lazy {
         BackgroundMonitorScheduler(appContext)
     }

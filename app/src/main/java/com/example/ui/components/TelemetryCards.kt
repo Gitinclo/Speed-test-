@@ -18,9 +18,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.NetworkPing
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsEthernet
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -48,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.math.SpeedMath
+import com.example.domain.model.BufferbloatGrade
 import com.example.domain.model.EdgeMetadata
 import com.example.domain.model.NetworkEnvironment
 import com.example.domain.model.NetworkTransport
@@ -60,6 +64,7 @@ import com.example.ui.theme.CoralDeep
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.GraphiteBorder
 import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SlateMuted
@@ -108,6 +113,86 @@ fun UnitTogglePill(
     }
 }
 
+/**
+ * Compact 5-stage test lifecycle indicator: Edge -> Ping -> Download -> Upload -> Summary.
+ * [currentStep]: -1 = Idle/Error, 0 = Resolving Edge, 1 = Ping, 2 = Download, 3 = Upload, 4 = Completed.
+ */
+@Composable
+fun TestLifecycleBar(
+    currentStep: Int,
+    modifier: Modifier = Modifier
+) {
+    val steps = listOf(
+        stringResource(R.string.lifecycle_edge),
+        stringResource(R.string.lifecycle_ping),
+        stringResource(R.string.lifecycle_download),
+        stringResource(R.string.lifecycle_upload),
+        stringResource(R.string.lifecycle_summary)
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CardElevated)
+            .border(1.dp, GraphiteBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .testTag("test_lifecycle_bar")
+    ) {
+        steps.forEachIndexed { index, label ->
+            val isCompleted = currentStep > index || (currentStep == 4 && index == 4)
+            val isActive = currentStep == index && currentStep != 4
+            val accentColor = when {
+                isCompleted -> SignalEmerald
+                isActive && index == 3 -> SignalEmerald
+                isActive -> ElectricCyan
+                else -> SlateMuted
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            when {
+                                isCompleted -> SignalEmerald
+                                isActive -> accentColor
+                                else -> GraphiteBorder
+                            }
+                        )
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    if (isCompleted) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = SignalEmerald,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isActive || isCompleted) accentColor else SlateMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun NetworkContextCard(
     networkEnv: NetworkEnvironment,
@@ -144,7 +229,13 @@ fun NetworkContextCard(
         )
     }
 
-    val vpnSuffix = if (networkEnv.isVpn) " • ${stringResource(R.string.network_vpn_suffix)}" else ""
+    val radioSummary = buildList {
+        networkEnv.wifiRssiDbm?.let { add("$it dBm") }
+        networkEnv.wifiFrequencyMhz?.let { freq ->
+            add(if (freq >= 5925) "6 GHz" else if (freq >= 4900) "5 GHz" else "2.4 GHz")
+        }
+        networkEnv.wifiLinkSpeedMbps?.let { add("$it Mbps PHY") }
+    }.joinToString(" • ")
 
     Column(
         modifier = modifier
@@ -181,7 +272,7 @@ fun NetworkContextCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$transportTitle$vpnSuffix",
+                        text = transportTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = InkPrimary,
                         maxLines = 1,
@@ -200,21 +291,62 @@ fun NetworkContextCard(
                 }
             }
 
-            if (networkEnv.isMetered && networkEnv.isConnected) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(AmberDeep)
-                        .border(1.dp, AmberPulse.copy(alpha = 0.45f), RoundedCornerShape(50))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.network_metered_tag),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AmberPulse
-                    )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (networkEnv.isVpn) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CardSubtle)
+                            .border(1.dp, ElectricCyan.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("vpn_active_badge")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = stringResource(R.string.badge_vpn_active),
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.badge_vpn_active),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricCyan
+                        )
+                    }
+                }
+                if (networkEnv.isMetered && networkEnv.isConnected) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(AmberDeep)
+                            .border(1.dp, AmberPulse.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.network_metered_tag),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberPulse
+                        )
+                    }
                 }
             }
+        }
+
+        if (radioSummary.isNotBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = radioSummary,
+                style = MaterialTheme.typography.labelSmall,
+                color = SignalEmerald,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("wifi_signal_metrics")
+            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -331,6 +463,157 @@ fun MetricTriadRow(
             accent = SignalEmerald,
             highlighted = activePhase == 3,
             modifier = Modifier.weight(1f).testTag("metric_card_upload")
+        )
+    }
+}
+
+/**
+ * Displays Idle vs. Loaded Download & Upload Latency ("Bufferbloat") with Waveform-calibrated
+ * Grade (A+ through F) and real-time impact insights for gaming & video calls.
+ */
+@Composable
+fun BufferbloatCard(
+    idlePingMs: Double?,
+    loadedDownloadPingMs: Double?,
+    loadedUploadPingMs: Double?,
+    grade: BufferbloatGrade?,
+    isMeasuringLoaded: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val dash = stringResource(R.string.placeholder_dash)
+    val gradeColor = when (grade) {
+        BufferbloatGrade.A_PLUS, BufferbloatGrade.A -> SignalEmerald
+        BufferbloatGrade.B -> ElectricCyan
+        BufferbloatGrade.C -> AmberPulse
+        BufferbloatGrade.D, BufferbloatGrade.F -> SignalCoral
+        null -> SlateMuted
+    }
+
+    val deltaMs = if (idlePingMs != null) {
+        SpeedMath.computeBufferbloatDeltaMs(idlePingMs, loadedDownloadPingMs, loadedUploadPingMs)
+    } else {
+        null
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(CardElevated)
+            .border(
+                width = 1.dp,
+                color = if (grade != null) gradeColor.copy(alpha = 0.45f) else GraphiteBorder,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .padding(14.dp)
+            .testTag("bufferbloat_card")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.NetworkPing,
+                    contentDescription = null,
+                    tint = if (grade != null) gradeColor else ElectricCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.bufferbloat_title),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted
+                )
+            }
+
+            if (grade != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(gradeColor.copy(alpha = 0.16f))
+                        .border(1.dp, gradeColor.copy(alpha = 0.65f), RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                        .testTag("bufferbloat_grade_badge")
+                ) {
+                    Text(
+                        text = "Grade ${grade.code} • ${grade.title}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = gradeColor
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            LatencyPill(
+                label = stringResource(R.string.bufferbloat_idle_label),
+                value = idlePingMs?.let { String.format(Locale.US, "%.0f ms", it) } ?: dash,
+                accent = InkPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            LatencyPill(
+                label = stringResource(R.string.bufferbloat_down_label),
+                value = loadedDownloadPingMs?.let { String.format(Locale.US, "%.0f ms", it) } ?: dash,
+                accent = ElectricCyan,
+                modifier = Modifier.weight(1f)
+            )
+            LatencyPill(
+                label = stringResource(R.string.bufferbloat_up_label),
+                value = loadedUploadPingMs?.let { String.format(Locale.US, "%.0f ms", it) } ?: dash,
+                accent = SignalEmerald,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val footnote = when {
+            grade != null && deltaMs != null ->
+                String.format(Locale.US, "+%.0f ms peak bloat • %s", deltaMs, grade.impactNote)
+            isMeasuringLoaded -> stringResource(R.string.bufferbloat_live_hint)
+            else -> stringResource(R.string.bufferbloat_idle_hint)
+        }
+        Text(
+            text = footnote,
+            style = MaterialTheme.typography.bodyMedium,
+            color = SlateMuted
+        )
+    }
+}
+
+@Composable
+private fun LatencyPill(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(ObsidianBg)
+            .border(1.dp, GraphiteBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMuted,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            color = accent,
+            maxLines = 1
         )
     }
 }

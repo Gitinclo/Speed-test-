@@ -60,8 +60,11 @@ import com.example.R
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BackendMode
 import com.example.domain.model.NetworkHealthLog
+import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
+import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
+import com.example.ui.components.QuickSettingsDialog
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
 import com.example.ui.theme.CyanDeep
@@ -93,10 +96,15 @@ fun SettingsScreen(
     onSetWifiOnlyBackground: (Boolean) -> Unit,
     onSetNotifyOnSlowSpeed: (Boolean) -> Unit,
     onRunHealthCheckNow: () -> Unit = {},
+    onUpdateTestProfile: (ServerRegion, TestMode) -> Unit = { _, _ -> },
+    onSetDataCapMb: (Int) -> Unit = {},
+    onSetSaveHistoryEnabled: (Boolean) -> Unit = {},
+    onUpdateExtendedProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var urlDraft by remember(settings.customBaseUrl) { mutableStateOf(settings.customBaseUrl) }
+    var showProfileDialog by remember { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -121,6 +129,54 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 color = InkPrimary
             )
+
+            // Test Mode & Server Region Card
+            SettingsSectionCard(title = stringResource(R.string.settings_section_profile)) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.dialog_section_test_mode),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateMuted
+                    )
+                    Text(
+                        text = "${settings.testMode.displayName} (${settings.parallelStreams}x • ${settings.testDurationSeconds}s)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricCyan
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.dialog_section_server_region),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateMuted
+                    )
+                    Text(
+                        text = settings.serverRegion.displayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SignalEmerald
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { showProfileDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_open_profile_dialog_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_configure_profile),
+                        color = ElectricCyan
+                    )
+                }
+            }
 
             // Backend Card
             SettingsSectionCard(title = stringResource(R.string.settings_section_backend)) {
@@ -307,6 +363,87 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f).testTag("unit_choice_mbps_sec")
                     )
                 }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = stringResource(R.string.label_data_cap),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.desc_data_cap),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val capOptions = listOf(0, 50, 150, 300, 500)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    capOptions.forEach { capMb ->
+                        val selected = settings.dataCapMb == capMb
+                        val label = if (capMb == 0) {
+                            stringResource(R.string.cap_unlimited)
+                        } else {
+                            "$capMb MB"
+                        }
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSetDataCapMb(capMb) },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = ObsidianBg,
+                                labelColor = SlateMuted,
+                                selectedContainerColor = CardSubtle,
+                                selectedLabelColor = ElectricCyan
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = GraphiteBorder,
+                                selectedBorderColor = ElectricCyan.copy(alpha = 0.7f)
+                            ),
+                            modifier = Modifier.testTag("settings_data_cap_$capMb")
+                        )
+                    }
+                }
+            }
+
+            // Privacy & Logging Transparency Card
+            SettingsSectionCard(title = stringResource(R.string.settings_section_privacy)) {
+                SwitchSettingRow(
+                    title = stringResource(R.string.label_save_history),
+                    description = stringResource(R.string.desc_save_history),
+                    checked = settings.saveHistoryEnabled,
+                    onCheckedChange = onSetSaveHistoryEnabled,
+                    switchTag = "save_history_switch"
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianBg)
+                        .border(1.dp, GraphiteBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                        .testTag("privacy_disclosure_box")
+                ) {
+                    Text(
+                        text = stringResource(R.string.privacy_disclosure_local),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateMuted
+                    )
+                    Text(
+                        text = stringResource(R.string.privacy_disclosure_network),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateMuted
+                    )
+                }
             }
 
             // 24/7 Background Monitor Card
@@ -462,6 +599,28 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showProfileDialog) {
+        QuickSettingsDialog(
+            initialRegion = settings.serverRegion,
+            initialMode = settings.testMode,
+            initialDataCapMb = settings.dataCapMb,
+            initialSaveHistory = settings.saveHistoryEnabled,
+            onDismiss = { showProfileDialog = false },
+            onApply = { region, mode ->
+                showProfileDialog = false
+                if (onUpdateExtendedProfile == null) {
+                    onUpdateTestProfile(region, mode)
+                }
+            },
+            onApplyProfile = onUpdateExtendedProfile?.let { handler ->
+                { region, mode, capMb, saveHistory ->
+                    showProfileDialog = false
+                    handler(region, mode, capMb, saveHistory)
+                }
+            }
+        )
     }
 }
 

@@ -12,7 +12,9 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.BackendMode
+import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
+import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -28,8 +30,12 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val SPEED_UNIT = stringPreferencesKey("speed_unit")
         val BACKEND_MODE = stringPreferencesKey("backend_mode")
         val CUSTOM_BASE_URL = stringPreferencesKey("custom_base_url")
+        val SERVER_REGION = stringPreferencesKey("server_region")
+        val TEST_MODE = stringPreferencesKey("test_mode")
         val PARALLEL_STREAMS = intPreferencesKey("parallel_streams")
         val TEST_DURATION_SECONDS = intPreferencesKey("test_duration_seconds")
+        val DATA_CAP_MB = intPreferencesKey("data_cap_mb")
+        val SAVE_HISTORY_ENABLED = booleanPreferencesKey("save_history_enabled")
         val MONITOR_INTERVAL_HOURS = intPreferencesKey("monitor_interval_hours")
         val WIFI_ONLY_BACKGROUND = booleanPreferencesKey("wifi_only_background")
         val NOTIFY_ON_SLOW_SPEED = booleanPreferencesKey("notify_on_slow_speed")
@@ -51,8 +57,16 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                     runCatching { BackendMode.valueOf(it) }.getOrNull()
                 } ?: BackendMode.CLOUDFLARE,
                 customBaseUrl = prefs[Keys.CUSTOM_BASE_URL] ?: "",
+                serverRegion = prefs[Keys.SERVER_REGION]?.let {
+                    runCatching { ServerRegion.valueOf(it) }.getOrNull()
+                } ?: ServerRegion.AUTO,
+                testMode = prefs[Keys.TEST_MODE]?.let {
+                    runCatching { TestMode.valueOf(it) }.getOrNull()
+                } ?: TestMode.QUICK,
                 parallelStreams = (prefs[Keys.PARALLEL_STREAMS] ?: 6).coerceIn(4, 8),
                 testDurationSeconds = (prefs[Keys.TEST_DURATION_SECONDS] ?: 12).coerceIn(10, 15),
+                dataCapMb = (prefs[Keys.DATA_CAP_MB] ?: 0).coerceAtLeast(0),
+                saveHistoryEnabled = prefs[Keys.SAVE_HISTORY_ENABLED] ?: true,
                 monitorIntervalHours = prefs[Keys.MONITOR_INTERVAL_HOURS] ?: 0,
                 wifiOnlyBackground = prefs[Keys.WIFI_ONLY_BACKGROUND] ?: true,
                 notifyOnSlowSpeed = prefs[Keys.NOTIFY_ON_SLOW_SPEED] ?: false,
@@ -87,6 +101,46 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     suspend fun setCustomBaseUrl(url: String) {
         dataStore.edit { it[Keys.CUSTOM_BASE_URL] = url.trim() }
+    }
+
+    suspend fun setServerRegion(region: ServerRegion) {
+        dataStore.edit { it[Keys.SERVER_REGION] = region.name }
+    }
+
+    suspend fun setTestMode(mode: TestMode) {
+        dataStore.edit {
+            it[Keys.TEST_MODE] = mode.name
+            it[Keys.PARALLEL_STREAMS] = mode.parallelStreams
+            it[Keys.TEST_DURATION_SECONDS] = mode.durationSeconds
+        }
+    }
+
+    suspend fun setDataCapMb(capMb: Int) {
+        dataStore.edit { it[Keys.DATA_CAP_MB] = capMb.coerceAtLeast(0) }
+    }
+
+    suspend fun setSaveHistoryEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.SAVE_HISTORY_ENABLED] = enabled }
+    }
+
+    suspend fun updateTestProfile(
+        region: ServerRegion,
+        mode: TestMode,
+        dataCapMb: Int? = null,
+        saveHistoryEnabled: Boolean? = null
+    ) {
+        dataStore.edit {
+            it[Keys.SERVER_REGION] = region.name
+            it[Keys.TEST_MODE] = mode.name
+            it[Keys.PARALLEL_STREAMS] = mode.parallelStreams
+            it[Keys.TEST_DURATION_SECONDS] = mode.durationSeconds
+            if (dataCapMb != null) {
+                it[Keys.DATA_CAP_MB] = dataCapMb.coerceAtLeast(0)
+            }
+            if (saveHistoryEnabled != null) {
+                it[Keys.SAVE_HISTORY_ENABLED] = saveHistoryEnabled
+            }
+        }
     }
 
     suspend fun setParallelStreams(streams: Int) {
