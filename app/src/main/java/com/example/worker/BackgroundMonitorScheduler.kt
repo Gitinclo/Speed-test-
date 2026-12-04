@@ -11,12 +11,27 @@ import java.util.concurrent.TimeUnit
 class BackgroundMonitorScheduler(private val context: Context) {
 
     fun updateSchedule(intervalHours: Int, wifiOnlySafeguard: Boolean) {
+        updateScheduleMinutes(
+            intervalMinutes = intervalHours * 60,
+            wifiOnlySafeguard = wifiOnlySafeguard,
+            requireBatteryNotLow = true,
+            requireCharging = false
+        )
+    }
+
+    fun updateScheduleMinutes(
+        intervalMinutes: Int,
+        wifiOnlySafeguard: Boolean,
+        requireBatteryNotLow: Boolean = true,
+        requireCharging: Boolean = false
+    ) {
         val workManager = WorkManager.getInstance(context)
-        if (intervalHours <= 0) {
+        if (intervalMinutes <= 0) {
             workManager.cancelUniqueWork(WORK_NAME)
             return
         }
 
+        val safeMinutes = intervalMinutes.coerceAtLeast(15).toLong()
         val networkType = if (wifiOnlySafeguard) {
             NetworkType.UNMETERED
         } else {
@@ -25,11 +40,13 @@ class BackgroundMonitorScheduler(private val context: Context) {
 
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(networkType)
+            .setRequiresBatteryNotLow(requireBatteryNotLow)
+            .setRequiresCharging(requireCharging)
             .build()
 
         val request = PeriodicWorkRequestBuilder<ScheduledSpeedWorker>(
-            intervalHours.toLong(),
-            TimeUnit.HOURS
+            safeMinutes,
+            TimeUnit.MINUTES
         )
             .setConstraints(constraints)
             .build()

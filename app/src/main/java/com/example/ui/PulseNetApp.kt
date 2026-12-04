@@ -49,6 +49,7 @@ import com.example.ui.navigation.PulseNetRoute
 import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SubscriptionPaywallScreen
 import com.example.ui.screens.TestDashboardScreen
 import com.example.ui.theme.CardSubtle
 import com.example.ui.theme.ElectricCyan
@@ -60,6 +61,7 @@ import com.example.ui.viewmodel.DiagnosticsViewModel
 import com.example.ui.viewmodel.HistoryViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.SpeedTestViewModel
+import com.example.ui.viewmodel.SubscriptionViewModel
 
 private data class NavDestinationItem(
     val route: PulseNetRoute,
@@ -91,7 +93,8 @@ fun PulseNetApp(
             historyRepository = appContainer.historyRepository,
             networkHealthRepository = appContainer.networkHealthRepository,
             settingsRepository = appContainer.settingsRepository,
-            monitorScheduler = appContainer.backgroundMonitorScheduler
+            monitorScheduler = appContainer.backgroundMonitorScheduler,
+            subscriptionRepository = appContainer.subscriptionRepository
         )
     )
     val diagnosticsViewModel: DiagnosticsViewModel = viewModel(
@@ -109,6 +112,14 @@ fun PulseNetApp(
             monitorScheduler = appContainer.backgroundMonitorScheduler
         )
     )
+    val subscriptionViewModel: SubscriptionViewModel = viewModel(
+        factory = SubscriptionViewModel.factory(
+            subscriptionRepository = appContainer.subscriptionRepository,
+            playBillingClientManager = appContainer.playBillingClientManager
+        )
+    )
+
+    val entitlement by subscriptionViewModel.entitlement.collectAsStateWithLifecycle()
 
     val navItems = remember {
         listOf(
@@ -153,6 +164,7 @@ fun PulseNetApp(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+    val isPaywallRoute = currentDestination?.hasRoute(PulseNetRoute.Paywall::class) == true
 
     val navigateToTab: (PulseNetRoute) -> Unit = { route ->
         navController.navigate(route) {
@@ -164,6 +176,13 @@ fun PulseNetApp(
         }
     }
 
+    val openPaywall: () -> Unit = {
+        subscriptionViewModel.refreshBillingCatalog()
+        navController.navigate(PulseNetRoute.Paywall) {
+            launchSingleTop = true
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 640.dp
 
@@ -172,7 +191,7 @@ fun PulseNetApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useNavRail) {
+                if (!useNavRail && !isPaywallRoute) {
                     NavigationBar(
                         containerColor = SurfaceBase,
                         contentColor = InkPrimary
@@ -209,7 +228,7 @@ fun PulseNetApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail) {
+                if (useNavRail && !isPaywallRoute) {
                     NavigationRail(
                         containerColor = SurfaceBase,
                         contentColor = InkPrimary
@@ -279,7 +298,9 @@ fun PulseNetApp(
                                     singleStreamComparisonEnabled = singleStream
                                 )
                             },
-                            onNavigateToDiagnostics = { navigateToTab(PulseNetRoute.Diagnostics) }
+                            onNavigateToDiagnostics = { navigateToTab(PulseNetRoute.Diagnostics) },
+                            entitlement = entitlement,
+                            onOpenPaywall = openPaywall
                         )
                     }
 
@@ -292,7 +313,9 @@ fun PulseNetApp(
                             onCancelAll = diagnosticsViewModel::cancelAll,
                             onRunLanWan = diagnosticsViewModel::runLanWanDiagnostic,
                             onRunDualStack = diagnosticsViewModel::runDualStackDiagnostic,
-                            onRunMultiRegion = diagnosticsViewModel::runMultiRegionDiagnostic
+                            onRunMultiRegion = diagnosticsViewModel::runMultiRegionDiagnostic,
+                            hasProAccess = entitlement.hasProAccess(),
+                            onUnlockPro = openPaywall
                         )
                     }
 
@@ -305,7 +328,8 @@ fun PulseNetApp(
                             onDeleteRecord = historyViewModel::deleteRecord,
                             onClearAll = historyViewModel::clearAll,
                             onNavigateToTest = { navigateToTab(PulseNetRoute.Test) },
-                            onRunHealthCheck = historyViewModel::runHealthCheckNow
+                            onRunHealthCheck = historyViewModel::runHealthCheckNow,
+                            onOpenPaywall = openPaywall
                         )
                     }
 
@@ -318,6 +342,8 @@ fun PulseNetApp(
                             settings = settings,
                             verificationState = verification,
                             latestHealthLog = latestHealthLog,
+                            entitlement = entitlement,
+                            onOpenPaywall = openPaywall,
                             onSetBackendMode = settingsViewModel::setBackendMode,
                             onSetCustomUrl = settingsViewModel::setCustomBaseUrl,
                             onVerifyCustomServer = settingsViewModel::verifyCustomServer,
@@ -325,7 +351,13 @@ fun PulseNetApp(
                             onSetTestDuration = settingsViewModel::setTestDurationSeconds,
                             onSetSpeedUnit = settingsViewModel::setSpeedUnit,
                             onSetMonitorIntervalHours = settingsViewModel::setMonitorIntervalHours,
+                            onSetMonitorIntervalMinutes = settingsViewModel::setMonitorIntervalMinutes,
                             onSetWifiOnlyBackground = settingsViewModel::setWifiOnlyBackground,
+                            onSetRequireBatteryNotLow = settingsViewModel::setRequireBatteryNotLow,
+                            onSetRequireChargingForBackground = settingsViewModel::setRequireChargingForBackground,
+                            onSetMonthlyBackgroundDataCapMb = settingsViewModel::setMonthlyBackgroundDataCapMb,
+                            onSetIspPromisedDownloadMbps = settingsViewModel::setIspPromisedDownloadMbps,
+                            onSetSlaAlertThresholdPercent = settingsViewModel::setSlaAlertThresholdPercent,
                             onSetNotifyOnSlowSpeed = settingsViewModel::setNotifyOnSlowSpeed,
                             onRunHealthCheckNow = settingsViewModel::runWifiHealthCheckNow,
                             onUpdateTestProfile = { region, mode ->
@@ -348,6 +380,24 @@ fun PulseNetApp(
                                     singleStreamComparisonEnabled = singleStream
                                 )
                             }
+                        )
+                    }
+
+                    composable<PulseNetRoute.Paywall> {
+                        val subState by subscriptionViewModel.uiState.collectAsStateWithLifecycle()
+
+                        SubscriptionPaywallScreen(
+                            uiState = subState,
+                            snackbarHostState = snackbarHostState,
+                            onBack = { navController.popBackStack() },
+                            onSelectTier = subscriptionViewModel::selectTier,
+                            onSubscribeClick = subscriptionViewModel::purchaseSelectedPlan,
+                            onRestoreClick = subscriptionViewModel::restorePurchases,
+                            onActivateLocalPreviewTier = { tier ->
+                                subscriptionViewModel.activateLocalPreview(tier)
+                            },
+                            onSimulateLocalStatus = subscriptionViewModel::simulateLocalStatus,
+                            onClearStatusMessage = subscriptionViewModel::clearStatusMessage
                         )
                     }
                 }

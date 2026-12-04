@@ -40,9 +40,17 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val HTTP_PROTOCOL_PREFERENCE = stringPreferencesKey("http_protocol_preference")
         val SINGLE_STREAM_COMPARISON_ENABLED = booleanPreferencesKey("single_stream_comparison_enabled")
         val MONITOR_INTERVAL_HOURS = intPreferencesKey("monitor_interval_hours")
+        val MONITOR_INTERVAL_MINUTES = intPreferencesKey("monitor_interval_minutes")
         val WIFI_ONLY_BACKGROUND = booleanPreferencesKey("wifi_only_background")
+        val REQUIRE_BATTERY_NOT_LOW = booleanPreferencesKey("require_battery_not_low")
+        val REQUIRE_CHARGING_BG = booleanPreferencesKey("require_charging_bg")
+        val MONTHLY_BG_DATA_CAP_MB = intPreferencesKey("monthly_bg_data_cap_mb")
+        val MONTHLY_BG_USED_MB = doublePreferencesKey("monthly_bg_used_mb")
+        val MONTHLY_USAGE_MONTH_KEY = stringPreferencesKey("monthly_usage_month_key")
         val NOTIFY_ON_SLOW_SPEED = booleanPreferencesKey("notify_on_slow_speed")
         val SLOW_SPEED_THRESHOLD_MBPS = doublePreferencesKey("slow_speed_threshold_mbps")
+        val ISP_PROMISED_DOWNLOAD_MBPS = doublePreferencesKey("isp_promised_download_mbps")
+        val SLA_ALERT_THRESHOLD_PERCENT = intPreferencesKey("sla_alert_threshold_percent")
         val LAST_BG_RUN_MILLIS = longPreferencesKey("last_bg_run_millis")
         val LAST_BG_STATUS = stringPreferencesKey("last_bg_status")
     }
@@ -52,6 +60,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { prefs ->
+            val storedHours = prefs[Keys.MONITOR_INTERVAL_HOURS] ?: 0
+            val storedMinutes = prefs[Keys.MONITOR_INTERVAL_MINUTES] ?: (storedHours * 60)
             UserSettings(
                 speedUnit = prefs[Keys.SPEED_UNIT]?.let {
                     runCatching { SpeedUnit.valueOf(it) }.getOrNull()
@@ -74,10 +84,18 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                     runCatching { HttpProtocolPreference.valueOf(it) }.getOrNull()
                 } ?: HttpProtocolPreference.AUTO_HTTP2,
                 singleStreamComparisonEnabled = prefs[Keys.SINGLE_STREAM_COMPARISON_ENABLED] ?: false,
-                monitorIntervalHours = prefs[Keys.MONITOR_INTERVAL_HOURS] ?: 0,
+                monitorIntervalHours = storedHours,
+                monitorIntervalMinutes = storedMinutes,
                 wifiOnlyBackground = prefs[Keys.WIFI_ONLY_BACKGROUND] ?: true,
+                requireBatteryNotLow = prefs[Keys.REQUIRE_BATTERY_NOT_LOW] ?: true,
+                requireChargingForBackground = prefs[Keys.REQUIRE_CHARGING_BG] ?: false,
+                monthlyBackgroundDataCapMb = (prefs[Keys.MONTHLY_BG_DATA_CAP_MB] ?: 500).coerceAtLeast(0),
+                monthlyBackgroundUsedMb = (prefs[Keys.MONTHLY_BG_USED_MB] ?: 0.0).coerceAtLeast(0.0),
+                monthlyUsageMonthKey = prefs[Keys.MONTHLY_USAGE_MONTH_KEY] ?: "",
                 notifyOnSlowSpeed = prefs[Keys.NOTIFY_ON_SLOW_SPEED] ?: false,
                 slowSpeedThresholdMbps = prefs[Keys.SLOW_SPEED_THRESHOLD_MBPS] ?: 25.0,
+                ispPromisedDownloadMbps = (prefs[Keys.ISP_PROMISED_DOWNLOAD_MBPS] ?: 100.0).coerceAtLeast(5.0),
+                slaAlertThresholdPercent = (prefs[Keys.SLA_ALERT_THRESHOLD_PERCENT] ?: 70).coerceIn(10, 100),
                 lastBackgroundRunMillis = prefs[Keys.LAST_BG_RUN_MILLIS] ?: 0L,
                 lastBackgroundStatus = prefs[Keys.LAST_BG_STATUS] ?: "Not scheduled"
             )
@@ -176,11 +194,56 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     }
 
     suspend fun setMonitorIntervalHours(hours: Int) {
-        dataStore.edit { it[Keys.MONITOR_INTERVAL_HOURS] = hours }
+        dataStore.edit {
+            it[Keys.MONITOR_INTERVAL_HOURS] = hours
+            it[Keys.MONITOR_INTERVAL_MINUTES] = (hours * 60).coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setMonitorIntervalMinutes(minutes: Int) {
+        val safeMinutes = minutes.coerceAtLeast(0)
+        dataStore.edit {
+            it[Keys.MONITOR_INTERVAL_MINUTES] = safeMinutes
+            it[Keys.MONITOR_INTERVAL_HOURS] = if (safeMinutes >= 60) safeMinutes / 60 else 0
+        }
     }
 
     suspend fun setWifiOnlyBackground(wifiOnly: Boolean) {
         dataStore.edit { it[Keys.WIFI_ONLY_BACKGROUND] = wifiOnly }
+    }
+
+    suspend fun setRequireBatteryNotLow(required: Boolean) {
+        dataStore.edit { it[Keys.REQUIRE_BATTERY_NOT_LOW] = required }
+    }
+
+    suspend fun setRequireChargingForBackground(required: Boolean) {
+        dataStore.edit { it[Keys.REQUIRE_CHARGING_BG] = required }
+    }
+
+    suspend fun setMonthlyBackgroundDataCapMb(capMb: Int) {
+        dataStore.edit { it[Keys.MONTHLY_BG_DATA_CAP_MB] = capMb.coerceAtLeast(0) }
+    }
+
+    suspend fun recordBackgroundDataUsage(bytesTransferred: Long, currentMonthKey: String) {
+        val addedMb = (bytesTransferred.coerceAtLeast(0L) / 1_000_000.0)
+        dataStore.edit { prefs ->
+            val existingMonth = prefs[Keys.MONTHLY_USAGE_MONTH_KEY] ?: ""
+            val currentUsed = if (existingMonth == currentMonthKey) {
+                prefs[Keys.MONTHLY_BG_USED_MB] ?: 0.0
+            } else {
+                0.0
+            }
+            prefs[Keys.MONTHLY_USAGE_MONTH_KEY] = currentMonthKey
+            prefs[Keys.MONTHLY_BG_USED_MB] = currentUsed + addedMb
+        }
+    }
+
+    suspend fun setIspPromisedDownloadMbps(mbps: Double) {
+        dataStore.edit { it[Keys.ISP_PROMISED_DOWNLOAD_MBPS] = mbps.coerceIn(5.0, 10_000.0) }
+    }
+
+    suspend fun setSlaAlertThresholdPercent(percent: Int) {
+        dataStore.edit { it[Keys.SLA_ALERT_THRESHOLD_PERCENT] = percent.coerceIn(10, 100) }
     }
 
     suspend fun setNotifyOnSlowSpeed(enabled: Boolean) {

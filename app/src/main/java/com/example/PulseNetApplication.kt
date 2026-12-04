@@ -11,6 +11,9 @@ import com.example.data.network.ConnectivityMonitor
 import com.example.data.network.LatencyTracker
 import com.example.data.network.NetworkDiagnosticsEngine
 import com.example.data.network.SpeedTestEngine
+import com.example.data.subscription.PlayBillingClientManager
+import com.example.data.subscription.SubscriptionRepository
+import com.example.data.subscription.pulseNetSubscriptionDataStore
 import com.example.worker.BackgroundMonitorScheduler
 import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,6 +26,12 @@ class AppContainer(context: Context) {
         NetworkHealthRepository(database.networkHealthDao())
     }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext.pulseNetDataStore) }
+    val subscriptionRepository: SubscriptionRepository by lazy {
+        SubscriptionRepository(appContext.pulseNetSubscriptionDataStore)
+    }
+    val playBillingClientManager: PlayBillingClientManager by lazy {
+        PlayBillingClientManager(appContext, subscriptionRepository)
+    }
     val connectivityMonitor: ConnectivityMonitor by lazy { ConnectivityMonitor(appContext) }
     val okHttpClient: OkHttpClient by lazy { SpeedTestEngine.defaultOkHttpClient() }
     val latencyTracker: LatencyTracker by lazy { LatencyTracker(okHttpClient = okHttpClient) }
@@ -49,6 +58,9 @@ class PulseNetApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        runCatching {
+            container.playBillingClientManager.connectAndRefresh()
+        }
         // Ensure periodic background Wi-Fi connectivity & health monitoring is registered
         runCatching {
             container.backgroundMonitorScheduler.ensureWifiHealthMonitorScheduled()

@@ -15,4 +15,7 @@ sealed interface PulseNetRoute {
 
     @Serializable
     data object Settings : PulseNetRoute
+
+    @Serializable
+    data object Paywall : PulseNetRoute
 }

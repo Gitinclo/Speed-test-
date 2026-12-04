@@ -24,6 +24,8 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.TableChart
@@ -63,6 +65,7 @@ import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
+import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
 import com.example.ui.theme.CyanDeep
@@ -518,7 +521,10 @@ fun ShareReportBottomSheet(
     onDismiss: () -> Unit,
     onShareImage: () -> Unit,
     onShareJson: () -> Unit,
-    onShareCsv: (() -> Unit)? = null
+    onShareCsv: (() -> Unit)? = null,
+    onSharePdf: (() -> Unit)? = null,
+    isCsvLocked: Boolean = false,
+    isPdfLocked: Boolean = false
 ) {
     val unitStr = when (unit) {
         SpeedUnit.MBPS -> stringResource(R.string.unit_mbps)
@@ -607,10 +613,23 @@ fun ShareReportBottomSheet(
                 ShareFormatOptionCard(
                     title = stringResource(R.string.share_option_csv_title),
                     description = stringResource(R.string.share_option_csv_desc),
-                    icon = Icons.Rounded.TableChart,
-                    accent = ElectricCyan,
+                    icon = if (isCsvLocked) Icons.Rounded.Lock else Icons.Rounded.TableChart,
+                    accent = if (isCsvLocked) AmberPulse else ElectricCyan,
+                    proBadge = isCsvLocked,
                     onClick = onShareCsv,
                     modifier = Modifier.testTag("share_as_csv_option")
+                )
+            }
+
+            if (onSharePdf != null) {
+                ShareFormatOptionCard(
+                    title = stringResource(R.string.share_option_pdf_title),
+                    description = stringResource(R.string.share_option_pdf_desc),
+                    icon = if (isPdfLocked) Icons.Rounded.Lock else Icons.Rounded.PictureAsPdf,
+                    accent = AmberPulse,
+                    proBadge = isPdfLocked,
+                    onClick = onSharePdf,
+                    modifier = Modifier.testTag("share_as_pdf_option")
                 )
             }
         }
@@ -623,6 +642,7 @@ private fun ShareFormatOptionCard(
     description: String,
     icon: ImageVector,
     accent: Color,
+    proBadge: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -653,11 +673,27 @@ private fun ShareFormatOptionCard(
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = InkPrimary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                if (proBadge) {
+                    Text(
+                        text = stringResource(R.string.pro_badge_short),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberPulse,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(AmberPulse.copy(alpha = 0.16f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = description,

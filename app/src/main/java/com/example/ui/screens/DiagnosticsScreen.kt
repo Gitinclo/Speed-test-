@@ -55,6 +55,7 @@ import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.NatClassification
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.StackPreference
+import com.example.ui.components.ProFeatureLockOverlay
 import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
@@ -77,6 +78,8 @@ fun DiagnosticsScreen(
     onRunLanWan: () -> Unit,
     onRunDualStack: () -> Unit,
     onRunMultiRegion: () -> Unit,
+    hasProAccess: Boolean = true,
+    onUnlockPro: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -139,7 +142,7 @@ fun DiagnosticsScreen(
                 }
             } else {
                 Button(
-                    onClick = onRunAll,
+                    onClick = if (hasProAccess) onRunAll else onRunLanWan,
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ElectricCyan,
@@ -158,30 +161,52 @@ fun DiagnosticsScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(R.string.action_run_all_diagnostics),
+                        text = if (hasProAccess) {
+                            stringResource(R.string.action_run_all_diagnostics)
+                        } else {
+                            "Run Free LAN / WAN Check"
+                        },
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
             }
 
-            // Module 1: LAN vs WAN Bottleneck Isolation
+            // Module 1: LAN vs WAN Bottleneck Isolation (Always Free!)
             LanWanDiagnosticCard(
                 state = uiState.lanWan,
                 onRun = onRunLanWan
             )
 
-            // Module 2: IPv4 vs IPv6 Dual-Stack & CGNAT
-            DualStackNatDiagnosticCard(
-                state = uiState.dualStackNat,
-                onRun = onRunDualStack
-            )
+            // Module 2: IPv4 vs IPv6 Dual-Stack & CGNAT (Pro)
+            if (hasProAccess) {
+                DualStackNatDiagnosticCard(
+                    state = uiState.dualStackNat,
+                    onRun = onRunDualStack
+                )
+            } else {
+                ProFeatureLockOverlay(
+                    featureTitle = stringResource(R.string.diag_dual_stack_title),
+                    featureDescription = stringResource(R.string.diag_dual_stack_idle),
+                    onUnlockClick = onUnlockPro,
+                    tag = "diag_dual_stack_pro_lock"
+                )
+            }
 
-            // Module 3: Multi-Region Path Latency Comparison
-            MultiRegionPathDiagnosticCard(
-                state = uiState.multiRegion,
-                partialProbes = uiState.partialRegionProbes,
-                onRun = onRunMultiRegion
-            )
+            // Module 3: Multi-Region Path Latency Comparison (Pro)
+            if (hasProAccess) {
+                MultiRegionPathDiagnosticCard(
+                    state = uiState.multiRegion,
+                    partialProbes = uiState.partialRegionProbes,
+                    onRun = onRunMultiRegion
+                )
+            } else {
+                ProFeatureLockOverlay(
+                    featureTitle = stringResource(R.string.diag_multi_region_title),
+                    featureDescription = stringResource(R.string.diag_multi_region_idle),
+                    onUnlockClick = onUnlockPro,
+                    tag = "diag_multi_region_pro_lock"
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

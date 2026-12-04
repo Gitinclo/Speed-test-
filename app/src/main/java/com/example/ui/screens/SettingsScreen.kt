@@ -65,7 +65,12 @@ import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
+import androidx.compose.material3.LinearProgressIndicator
+import com.example.domain.subscription.EntitlementState
+import com.example.domain.subscription.ProFeature
 import com.example.ui.components.QuickSettingsDialog
+import com.example.ui.components.SettingsProStatusCard
+import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
 import com.example.ui.theme.CyanDeep
@@ -87,6 +92,8 @@ fun SettingsScreen(
     settings: UserSettings,
     verificationState: VerificationBannerState,
     latestHealthLog: NetworkHealthLog? = null,
+    entitlement: EntitlementState = EntitlementState(),
+    onOpenPaywall: () -> Unit = {},
     onSetBackendMode: (BackendMode) -> Unit,
     onSetCustomUrl: (String) -> Unit,
     onVerifyCustomServer: (String) -> Unit,
@@ -94,7 +101,13 @@ fun SettingsScreen(
     onSetTestDuration: (Int) -> Unit,
     onSetSpeedUnit: (SpeedUnit) -> Unit,
     onSetMonitorIntervalHours: (Int) -> Unit,
+    onSetMonitorIntervalMinutes: (Int) -> Unit = { mins -> onSetMonitorIntervalHours(mins / 60) },
     onSetWifiOnlyBackground: (Boolean) -> Unit,
+    onSetRequireBatteryNotLow: (Boolean) -> Unit = {},
+    onSetRequireChargingForBackground: (Boolean) -> Unit = {},
+    onSetMonthlyBackgroundDataCapMb: (Int) -> Unit = {},
+    onSetIspPromisedDownloadMbps: (Double) -> Unit = {},
+    onSetSlaAlertThresholdPercent: (Int) -> Unit = {},
     onSetNotifyOnSlowSpeed: (Boolean) -> Unit,
     onRunHealthCheckNow: () -> Unit = {},
     onUpdateTestProfile: (ServerRegion, TestMode) -> Unit = { _, _ -> },
@@ -109,6 +122,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var urlDraft by remember(settings.customBaseUrl) { mutableStateOf(settings.customBaseUrl) }
     var showProfileDialog by remember { mutableStateOf(false) }
+    val hasSchedulePro = entitlement.canUse(ProFeature.SCHEDULED_MONITORING)
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -132,6 +146,12 @@ fun SettingsScreen(
                 text = stringResource(R.string.settings_title),
                 style = MaterialTheme.typography.headlineMedium,
                 color = InkPrimary
+            )
+
+            // PulseNet Pro Subscription Status Card
+            SettingsProStatusCard(
+                entitlement = entitlement,
+                onOpenPaywall = onOpenPaywall
             )
 
             // Test Mode & Server Region Card
@@ -509,10 +529,10 @@ fun SettingsScreen(
 
                 val intervals = listOf(
                     0 to stringResource(R.string.interval_off),
-                    1 to stringResource(R.string.interval_1h),
-                    4 to stringResource(R.string.interval_4h),
-                    12 to stringResource(R.string.interval_12h),
-                    24 to stringResource(R.string.interval_24h)
+                    15 to stringResource(R.string.interval_15m),
+                    60 to stringResource(R.string.interval_1h),
+                    360 to stringResource(R.string.interval_6h),
+                    1440 to stringResource(R.string.interval_24h)
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -520,12 +540,21 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                 ) {
-                    intervals.forEach { (hours, label) ->
-                        val selected = settings.monitorIntervalHours == hours
+                    intervals.forEach { (minutes, label) ->
+                        val selected = settings.effectiveMonitorMinutes == minutes
                         FilterChip(
                             selected = selected,
-                            onClick = { onSetMonitorIntervalHours(hours) },
-                            label = { Text(label) },
+                            onClick = {
+                                if (minutes > 0 && !hasSchedulePro) {
+                                    onOpenPaywall()
+                                } else {
+                                    onSetMonitorIntervalMinutes(minutes)
+                                }
+                            },
+                            label = {
+                                val displayLabel = if (minutes > 0 && !hasSchedulePro) "$label • PRO" else label
+                                Text(displayLabel)
+                            },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = ObsidianBg,
                                 labelColor = SlateMuted,
@@ -538,7 +567,7 @@ fun SettingsScreen(
                                 borderColor = GraphiteBorder,
                                 selectedBorderColor = SignalEmerald.copy(alpha = 0.7f)
                             ),
-                            modifier = Modifier.testTag("monitor_interval_${hours}h")
+                            modifier = Modifier.testTag("monitor_interval_${minutes}m")
                         )
                     }
                 }
@@ -556,14 +585,153 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 SwitchSettingRow(
+                    title = stringResource(R.string.label_battery_guard),
+                    description = stringResource(R.string.desc_battery_guard),
+                    checked = settings.requireBatteryNotLow,
+                    onCheckedChange = onSetRequireBatteryNotLow,
+                    switchTag = "battery_guard_switch"
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                SwitchSettingRow(
+                    title = stringResource(R.string.label_charging_guard),
+                    description = stringResource(R.string.desc_charging_guard),
+                    checked = settings.requireChargingForBackground,
+                    onCheckedChange = onSetRequireChargingForBackground,
+                    switchTag = "charging_guard_switch"
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Monthly Background Data-Cap Guardrail
+                val monthlyCap = settings.monthlyBackgroundDataCapMb
+                val capLabel = if (monthlyCap == 0) stringResource(R.string.cap_unlimited) else "$monthlyCap MB / mo"
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_monthly_bg_cap),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = capLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricCyan
+                    )
+                }
+                val usedFraction = if (monthlyCap > 0) {
+                    (settings.monthlyBackgroundUsedMb / monthlyCap.toDouble()).toFloat().coerceIn(0f, 1f)
+                } else 0f
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { usedFraction },
+                    color = if (usedFraction > 0.85f) SignalCoral else ElectricCyan,
+                    trackColor = ObsidianBg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(50))
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = String.format(Locale.US, "Used this month: %.1f MB", settings.monthlyBackgroundUsedMb),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted
+                )
+                val monthlyCapChoices = listOf(250, 500, 1000, 2000, 0)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    monthlyCapChoices.forEach { capMb ->
+                        val selected = settings.monthlyBackgroundDataCapMb == capMb
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSetMonthlyBackgroundDataCapMb(capMb) },
+                            label = { Text(if (capMb == 0) "No Cap" else "${capMb}MB") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = ObsidianBg,
+                                labelColor = SlateMuted,
+                                selectedContainerColor = CardSubtle,
+                                selectedLabelColor = ElectricCyan
+                            ),
+                            modifier = Modifier.testTag("monthly_bg_cap_$capMb")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // ISP Promised Plan Speed & SLA Alert Threshold
+                Text(
+                    text = stringResource(R.string.label_isp_promised_speed),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "Plan: %.0f Mbps • Alert if below %d%% (%.0f Mbps)",
+                        settings.ispPromisedDownloadMbps,
+                        settings.slaAlertThresholdPercent,
+                        settings.effectiveSlaThresholdMbps
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberPulse
+                )
+                val planSpeeds = listOf(50.0, 100.0, 300.0, 500.0, 1000.0)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    planSpeeds.forEach { planMbps ->
+                        val selected = settings.ispPromisedDownloadMbps.roundToInt() == planMbps.roundToInt()
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSetIspPromisedDownloadMbps(planMbps) },
+                            label = { Text("${planMbps.toInt()} Mbps") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = ObsidianBg,
+                                labelColor = SlateMuted,
+                                selectedContainerColor = CardSubtle,
+                                selectedLabelColor = AmberPulse
+                            ),
+                            modifier = Modifier.testTag("isp_plan_${planMbps.toInt()}")
+                        )
+                    }
+                }
+                Slider(
+                    value = settings.slaAlertThresholdPercent.toFloat(),
+                    onValueChange = { onSetSlaAlertThresholdPercent(it.roundToInt()) },
+                    valueRange = 50f..95f,
+                    steps = 8,
+                    colors = SliderDefaults.colors(
+                        thumbColor = AmberPulse,
+                        activeTrackColor = AmberPulse
+                    ),
+                    modifier = Modifier.testTag("sla_threshold_slider")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                SwitchSettingRow(
                     title = stringResource(R.string.label_slow_alerts),
                     description = stringResource(
                         R.string.desc_slow_alerts,
-                        settings.slowSpeedThresholdMbps.toInt()
+                        settings.effectiveSlaThresholdMbps.roundToInt()
                     ),
                     checked = settings.notifyOnSlowSpeed,
                     onCheckedChange = { wantEnabled ->
-                        if (wantEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        if (wantEnabled && !hasSchedulePro) {
+                            onOpenPaywall()
+                        } else if (wantEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             val granted = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.POST_NOTIFICATIONS

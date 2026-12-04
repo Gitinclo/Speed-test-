@@ -162,10 +162,19 @@ class SettingsViewModel(
     }
 
     fun setMonitorIntervalHours(hours: Int) {
+        setMonitorIntervalMinutes(hours * 60)
+    }
+
+    fun setMonitorIntervalMinutes(minutes: Int) {
         viewModelScope.launch {
-            settingsRepository.setMonitorIntervalHours(hours)
+            settingsRepository.setMonitorIntervalMinutes(minutes)
             val current = settingsRepository.getCurrentSettings()
-            monitorScheduler.updateSchedule(hours, current.wifiOnlyBackground)
+            monitorScheduler.updateScheduleMinutes(
+                intervalMinutes = minutes,
+                wifiOnlySafeguard = current.wifiOnlyBackground,
+                requireBatteryNotLow = current.requireBatteryNotLow,
+                requireCharging = current.requireChargingForBackground
+            )
         }
     }
 
@@ -173,7 +182,56 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.setWifiOnlyBackground(wifiOnly)
             val current = settingsRepository.getCurrentSettings()
-            monitorScheduler.updateSchedule(current.monitorIntervalHours, wifiOnly)
+            monitorScheduler.updateScheduleMinutes(
+                intervalMinutes = current.effectiveMonitorMinutes,
+                wifiOnlySafeguard = wifiOnly,
+                requireBatteryNotLow = current.requireBatteryNotLow,
+                requireCharging = current.requireChargingForBackground
+            )
+        }
+    }
+
+    fun setRequireBatteryNotLow(required: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setRequireBatteryNotLow(required)
+            val current = settingsRepository.getCurrentSettings()
+            monitorScheduler.updateScheduleMinutes(
+                intervalMinutes = current.effectiveMonitorMinutes,
+                wifiOnlySafeguard = current.wifiOnlyBackground,
+                requireBatteryNotLow = required,
+                requireCharging = current.requireChargingForBackground
+            )
+        }
+    }
+
+    fun setRequireChargingForBackground(required: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setRequireChargingForBackground(required)
+            val current = settingsRepository.getCurrentSettings()
+            monitorScheduler.updateScheduleMinutes(
+                intervalMinutes = current.effectiveMonitorMinutes,
+                wifiOnlySafeguard = current.wifiOnlyBackground,
+                requireBatteryNotLow = current.requireBatteryNotLow,
+                requireCharging = required
+            )
+        }
+    }
+
+    fun setMonthlyBackgroundDataCapMb(capMb: Int) {
+        viewModelScope.launch {
+            settingsRepository.setMonthlyBackgroundDataCapMb(capMb)
+        }
+    }
+
+    fun setIspPromisedDownloadMbps(mbps: Double) {
+        viewModelScope.launch {
+            settingsRepository.setIspPromisedDownloadMbps(mbps)
+        }
+    }
+
+    fun setSlaAlertThresholdPercent(percent: Int) {
+        viewModelScope.launch {
+            settingsRepository.setSlaAlertThresholdPercent(percent)
         }
     }
 

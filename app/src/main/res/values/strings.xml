@@ -232,4 +232,39 @@
     <string name="diag_dual_stack_idle">Probes IPv4 and IPv6 sockets independently and checks whether your ISP places you behind Carrier-Grade NAT (100.64/10).</string>
     <string name="diag_multi_region_title">Multi-Region Edge Latency Comparison</string>
     <string name="diag_multi_region_idle">Benchmarks RTT across Auto, US East, Europe, Asia South, and Asia Pacific PoPs to expose routing &amp; peering overhead.</string>
+
+    <!-- PulseNet Pro Subscription & Paywall -->
+    <string name="pro_title">PulseNet Pro</string>
+    <string name="pro_headline">Continuous Network Truth &amp; ISP Accountability</string>
+    <string name="pro_subtitle">Core speed tests stay free forever. Upgrade for automated background monitoring, ISP SLA alerts, PDF evidence reports, unlimited history, and deep diagnostics.</string>
+    <string name="pro_badge_short">PRO</string>
+    <string name="pro_upgrade_pill">Upgrade</string>
+    <string name="pro_action_subscribe">Continue with %1$s</string>
+    <string name="pro_action_restore">Restore Purchases</string>
+    <string name="pro_action_manage">Manage Plan</string>
+    <string name="pro_feature_matrix_title">FREE CORE VS. PULSENET PRO</string>
+    <string name="pro_local_preview_title">Local Entitlement Testing</string>
+    <string name="pro_local_preview_subtitle">Simulate plans and subscription lifecycle states on this device without a Play Console merchant account.</string>
+    <string name="pro_grace_notice">Payment retry in progress (Grace Period). Pro access remains active while billing resolves.</string>
+    <string name="pro_past_due_notice">Payment past due. Update your payment method in Google Play to restore Pro features.</string>
+    <string name="pro_expired_notice">Subscription expired. Your local test history is safe—renew anytime to unlock full access.</string>
+    <string name="pro_locked_title">PulseNet Pro Feature</string>
+    <string name="pro_action_unlock">Unlock with Pro</string>
+    <string name="pro_history_cap_title">Showing latest 10 tests (Free Tier)</string>
+    <string name="pro_history_cap_body">%1$d older test(s) are safely preserved on-device. Upgrade to PulseNet Pro for unlimited history, SLA trends, CSV, and ISP PDF reports.</string>
+    <string name="pro_dashboard_banner_title">Intermittent quality drop detected</string>
+    <string name="pro_dashboard_banner_body">Schedule automatic 15m–24h checks with ISP SLA drop alerts and export PDF evidence reports with PulseNet Pro.</string>
+    <string name="share_option_pdf_title">ISP Evidence Report (PDF)</string>
+    <string name="share_option_pdf_desc">Printable SLA compliance, time-of-day congestion &amp; audit log ready for your ISP or IT desk.</string>
+    <string name="action_export_isp_pdf">ISP PDF</string>
+    <string name="interval_15m">15m</string>
+    <string name="interval_6h">6h</string>
+    <string name="label_battery_guard">Battery Not Low Guard</string>
+    <string name="desc_battery_guard">Pauses background speed checks automatically when device battery is low.</string>
+    <string name="label_charging_guard">Require Charging Only</string>
+    <string name="desc_charging_guard">Only run automated speed tests while plugged in for zero battery impact.</string>
+    <string name="label_monthly_bg_cap">Monthly Background Data Cap</string>
+    <string name="label_isp_promised_speed">ISP Plan Speed &amp; SLA Alert Threshold</string>
+    <string name="cd_back_from_paywall">Navigate back from PulseNet Pro</string>
+    <string name="cd_dismiss_upgrade_banner">Dismiss upgrade suggestion</string>
 </resources>

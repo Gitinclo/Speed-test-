@@ -64,12 +64,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.export.IspEvidencePdfExporter
 import com.example.data.export.SpeedTestShareExporter
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
+import com.example.ui.components.ContextualUpgradeBanner
+import com.example.ui.components.IspSlaComplianceCard
 import com.example.ui.components.ShareReportBottomSheet
 import kotlinx.coroutines.launch
 import com.example.ui.theme.AmberPulse
@@ -99,6 +102,7 @@ fun HistoryScreen(
     onClearAll: () -> Unit,
     onNavigateToTest: () -> Unit,
     onRunHealthCheck: () -> Unit = {},
+    onOpenPaywall: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
@@ -145,11 +149,15 @@ fun HistoryScreen(
                         if (uiState.selectedFilter != HistoryFilter.WIFI_HEALTH && uiState.records.isNotEmpty()) {
                             IconButton(
                                 onClick = {
-                                    scope.launch {
-                                        SpeedTestShareExporter.shareHistoryAsCsv(
-                                            context = context,
-                                            records = uiState.records
-                                        )
+                                    if (!uiState.hasProAccess) {
+                                        onOpenPaywall()
+                                    } else {
+                                        scope.launch {
+                                            SpeedTestShareExporter.shareHistoryAsCsv(
+                                                context = context,
+                                                records = uiState.records
+                                            )
+                                        }
                                     }
                                 },
                                 modifier = Modifier
@@ -159,7 +167,7 @@ fun HistoryScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.FileDownload,
                                     contentDescription = stringResource(R.string.cd_export_history_csv),
-                                    tint = ElectricCyan
+                                    tint = if (uiState.hasProAccess) ElectricCyan else AmberPulse
                                 )
                             }
                         }
@@ -212,6 +220,21 @@ fun HistoryScreen(
             } else {
                 if (uiState.records.isNotEmpty()) {
                     SummaryAveragesStrip(uiState = uiState, unitStr = unitStr)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    IspSlaComplianceCard(
+                        slaReport = uiState.slaReport,
+                        hasProAccess = uiState.hasProAccess,
+                        onExportPdf = {
+                            scope.launch {
+                                IspEvidencePdfExporter.shareHistoryEvidencePdf(
+                                    context = context,
+                                    records = uiState.records,
+                                    slaReport = uiState.slaReport
+                                )
+                            }
+                        },
+                        onUnlockPro = onOpenPaywall
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
 
@@ -239,6 +262,16 @@ fun HistoryScreen(
                                 unitStr = unitStr,
                                 onClick = { selectedRecord = record }
                             )
+                        }
+                        if (uiState.hiddenByFreeCapCount > 0) {
+                            item(key = "free_history_cap_banner_wide") {
+                                ContextualUpgradeBanner(
+                                    title = stringResource(R.string.pro_history_cap_title),
+                                    body = stringResource(R.string.pro_history_cap_body, uiState.hiddenByFreeCapCount),
+                                    onUpgradeClick = onOpenPaywall,
+                                    tag = "history_free_cap_banner"
+                                )
+                            }
                         }
                     }
 
@@ -280,6 +313,16 @@ fun HistoryScreen(
                             unitStr = unitStr,
                             onClick = { selectedRecord = record }
                         )
+                    }
+                    if (uiState.hiddenByFreeCapCount > 0) {
+                        item(key = "free_history_cap_banner") {
+                            ContextualUpgradeBanner(
+                                title = stringResource(R.string.pro_history_cap_title),
+                                body = stringResource(R.string.pro_history_cap_body, uiState.hiddenByFreeCapCount),
+                                onUpgradeClick = onOpenPaywall,
+                                tag = "history_free_cap_banner"
+                            )
+                        }
                     }
                 }
                 }
@@ -349,16 +392,39 @@ fun HistoryScreen(
             },
             onShareCsv = {
                 shareTargetRecord = null
-                scope.launch {
-                    SpeedTestShareExporter.shareAsCsv(
-                        context = context,
-                        record = recordToShare,
-                        unit = uiState.speedUnit,
-                        serverRegion = uiState.serverRegion,
-                        testMode = uiState.testMode
-                    )
+                if (!uiState.hasProAccess) {
+                    onOpenPaywall()
+                } else {
+                    scope.launch {
+                        SpeedTestShareExporter.shareAsCsv(
+                            context = context,
+                            record = recordToShare,
+                            unit = uiState.speedUnit,
+                            serverRegion = uiState.serverRegion,
+                            testMode = uiState.testMode
+                        )
+                    }
                 }
-            }
+            },
+            onSharePdf = {
+                shareTargetRecord = null
+                if (!uiState.hasProAccess) {
+                    onOpenPaywall()
+                } else {
+                    scope.launch {
+                        IspEvidencePdfExporter.shareSingleRunPdf(
+                            context = context,
+                            record = recordToShare,
+                            serverRegion = uiState.serverRegion,
+                            testMode = uiState.testMode,
+                            promisedDownloadMbps = uiState.ispPromisedDownloadMbps,
+                            slaThresholdPercent = uiState.slaAlertThresholdPercent
+                        )
+                    }
+                }
+            },
+            isCsvLocked = !uiState.hasProAccess,
+            isPdfLocked = !uiState.hasProAccess
         )
     }
 

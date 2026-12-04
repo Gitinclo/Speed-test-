@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.export.IspEvidencePdfExporter
 import com.example.data.export.SpeedTestShareExporter
 import com.example.data.network.BackendEndpoints
 import com.example.domain.math.SpeedMath
@@ -70,13 +71,17 @@ import com.example.domain.model.SpeedTestUiState
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
+import com.example.domain.subscription.EntitlementState
+import com.example.domain.subscription.ProFeature
 import com.example.ui.components.AppReadinessCard
 import com.example.ui.components.BufferbloatCard
 import com.example.ui.components.ChartActiveSeries
+import com.example.ui.components.ContextualUpgradeBanner
 import com.example.ui.components.MeasurementTruthCard
 import com.example.ui.components.MetricTriadRow
 import com.example.ui.components.NetworkContextCard
 import com.example.ui.components.NetworkSwitchAlertCard
+import com.example.ui.components.ProBadgePill
 import com.example.ui.components.QuickSettingsDialog
 import com.example.ui.components.RealtimeBandwidthChart
 import com.example.ui.components.ShareReportBottomSheet
@@ -116,18 +121,31 @@ fun TestDashboardScreen(
     onUpdateExtendedProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
     onUpdateProProfile: ((ServerRegion, TestMode, Int, Boolean, HttpProtocolPreference, Boolean) -> Unit)? = null,
     onNavigateToDiagnostics: (() -> Unit)? = null,
+    entitlement: EntitlementState = EntitlementState(),
+    onOpenPaywall: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showQuickSettingsDialog by remember { mutableStateOf(false) }
     var shareTargetRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
+    var dismissedUpgradeBanner by remember { mutableStateOf(false) }
 
     val shareableRecord: SpeedTestRecord? = when (uiState) {
         is SpeedTestUiState.Completed -> uiState.record
         is SpeedTestUiState.Idle -> uiState.lastRecord ?: recentRecords.firstOrNull()
         else -> null
     }
+    val hasProAccess = entitlement.hasProAccess()
+    val shouldShowContextualUpgrade = !hasProAccess &&
+        !dismissedUpgradeBanner &&
+        uiState is SpeedTestUiState.Completed &&
+        (
+            uiState.record.bufferbloatGrade == BufferbloatGrade.D ||
+                uiState.record.bufferbloatGrade == BufferbloatGrade.F ||
+                (uiState.record.packetLossPercent ?: 0.0) > 1.0 ||
+                uiState.record.downloadMbps < settings.effectiveSlaThresholdMbps
+            )
     val locationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
@@ -318,6 +336,8 @@ fun TestDashboardScreen(
                         isMetered = uiState.networkEnv.isMetered,
                         speedUnit = settings.speedUnit,
                         canEditProfile = !uiState.isRunning,
+                        entitlement = entitlement,
+                        onOpenPaywall = onOpenPaywall,
                         onOpenQuickSettings = { showQuickSettingsDialog = true },
                         onToggleUnit = onToggleUnit
                     )
@@ -411,6 +431,15 @@ fun TestDashboardScreen(
                         isMeasuringLoaded = isMeasuringLoaded
                     )
                     if (shareableRecord != null && !uiState.isRunning) {
+                        if (shouldShowContextualUpgrade) {
+                            ContextualUpgradeBanner(
+                                title = stringResource(R.string.pro_dashboard_banner_title),
+                                body = stringResource(R.string.pro_dashboard_banner_body),
+                                onUpgradeClick = onOpenPaywall,
+                                onDismiss = { dismissedUpgradeBanner = true },
+                                tag = "dashboard_contextual_upgrade_banner"
+                            )
+                        }
                         AppReadinessCard(record = shareableRecord)
                         MeasurementTruthCard(
                             record = shareableRecord,
@@ -443,6 +472,8 @@ fun TestDashboardScreen(
                             isMetered = uiState.networkEnv.isMetered,
                             speedUnit = settings.speedUnit,
                             canEditProfile = !uiState.isRunning,
+                            entitlement = entitlement,
+                            onOpenPaywall = onOpenPaywall,
                             onOpenQuickSettings = { showQuickSettingsDialog = true },
                             onToggleUnit = onToggleUnit
                         )
@@ -518,6 +549,16 @@ fun TestDashboardScreen(
                             isMeasuringLoaded = isMeasuringLoaded
                         )
                         if (shareableRecord != null && !uiState.isRunning) {
+                            if (shouldShowContextualUpgrade) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                ContextualUpgradeBanner(
+                                    title = stringResource(R.string.pro_dashboard_banner_title),
+                                    body = stringResource(R.string.pro_dashboard_banner_body),
+                                    onUpgradeClick = onOpenPaywall,
+                                    onDismiss = { dismissedUpgradeBanner = true },
+                                    tag = "dashboard_contextual_upgrade_banner"
+                                )
+                            }
                             Spacer(modifier = Modifier.height(12.dp))
                             AppReadinessCard(record = shareableRecord)
                             Spacer(modifier = Modifier.height(12.dp))
@@ -713,21 +754,49 @@ fun TestDashboardScreen(
             },
             onShareCsv = {
                 shareTargetRecord = null
-                scope.launch {
-                    val result = SpeedTestShareExporter.shareAsCsv(
-                        context = context,
-                        record = recordToShare,
-                        unit = settings.speedUnit,
-                        serverRegion = settings.serverRegion,
-                        testMode = settings.testMode
-                    )
-                    result.onFailure { err ->
-                        snackbarHostState.showSnackbar(
-                            context.getString(R.string.error_share_failed, err.message ?: "error")
+                if (!entitlement.canUse(ProFeature.CSV_EXPORT)) {
+                    onOpenPaywall()
+                } else {
+                    scope.launch {
+                        val result = SpeedTestShareExporter.shareAsCsv(
+                            context = context,
+                            record = recordToShare,
+                            unit = settings.speedUnit,
+                            serverRegion = settings.serverRegion,
+                            testMode = settings.testMode
                         )
+                        result.onFailure { err ->
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.error_share_failed, err.message ?: "error")
+                            )
+                        }
                     }
                 }
-            }
+            },
+            onSharePdf = {
+                shareTargetRecord = null
+                if (!entitlement.canUse(ProFeature.PDF_EVIDENCE_REPORT)) {
+                    onOpenPaywall()
+                } else {
+                    scope.launch {
+                        val result = IspEvidencePdfExporter.shareSingleRunPdf(
+                            context = context,
+                            record = recordToShare,
+                            serverRegion = settings.serverRegion,
+                            testMode = settings.testMode,
+                            promisedDownloadMbps = settings.ispPromisedDownloadMbps,
+                            slaThresholdPercent = settings.slaAlertThresholdPercent
+                        )
+                        result.onFailure { err ->
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.error_share_failed, err.message ?: "error")
+                            )
+                        }
+                    }
+                }
+            },
+            isCsvLocked = !entitlement.canUse(ProFeature.CSV_EXPORT),
+            isPdfLocked = !entitlement.canUse(ProFeature.PDF_EVIDENCE_REPORT)
         )
     }
 }
@@ -738,6 +807,8 @@ private fun DashboardHeader(
     isMetered: Boolean,
     speedUnit: SpeedUnit,
     canEditProfile: Boolean,
+    entitlement: EntitlementState,
+    onOpenPaywall: () -> Unit,
     onOpenQuickSettings: () -> Unit,
     onToggleUnit: () -> Unit
 ) {
@@ -769,6 +840,10 @@ private fun DashboardHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            ProBadgePill(
+                entitlement = entitlement,
+                onClick = onOpenPaywall
+            )
             IconButton(
                 onClick = onOpenQuickSettings,
                 enabled = canEditProfile,

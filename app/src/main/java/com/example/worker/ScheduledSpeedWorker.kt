@@ -35,6 +35,32 @@ class ScheduledSpeedWorker(
         }
 
         val settings = container.settingsRepository.getCurrentSettings()
+        val entitlement = container.subscriptionRepository.getCurrentEntitlement()
+        if (!entitlement.canUse(com.example.domain.subscription.ProFeature.SCHEDULED_MONITORING)) {
+            container.settingsRepository.recordBackgroundRunStatus(
+                timestampMillis = System.currentTimeMillis(),
+                status = "Paused (PulseNet Pro required)"
+            )
+            return Result.success()
+        }
+
+        val currentMonthKey = java.text.SimpleDateFormat("yyyy-MM", Locale.US)
+            .format(java.util.Date())
+        val effectiveUsedMb = if (settings.monthlyUsageMonthKey == currentMonthKey) {
+            settings.monthlyBackgroundUsedMb
+        } else {
+            0.0
+        }
+        if (settings.monthlyBackgroundDataCapMb > 0 &&
+            effectiveUsedMb >= settings.monthlyBackgroundDataCapMb.toDouble()
+        ) {
+            container.settingsRepository.recordBackgroundRunStatus(
+                timestampMillis = System.currentTimeMillis(),
+                status = "Paused (monthly ${settings.monthlyBackgroundDataCapMb} MB cap reached)"
+            )
+            return Result.success()
+        }
+
         val env = container.connectivityMonitor.snapshot()
         if (!env.isConnected) {
             return Result.retry()
@@ -53,12 +79,22 @@ class ScheduledSpeedWorker(
                 connectivityMonitor = container.connectivityMonitor
             )
             container.historyRepository.saveRecord(record)
+            container.settingsRepository.recordBackgroundDataUsage(
+                bytesTransferred = record.bytesTransferred,
+                currentMonthKey = currentMonthKey
+            )
             val downStr = String.format(Locale.US, "%.1f", record.downloadMbps)
+            val slaThreshold = settings.effectiveSlaThresholdMbps
+            val isSlaBreach = record.downloadMbps < slaThreshold
             container.settingsRepository.recordBackgroundRunStatus(
                 timestampMillis = record.timestampMillis,
-                status = "OK • $downStr Mbps down"
+                status = if (isSlaBreach) {
+                    "SLA Breach • $downStr Mbps (< ${String.format(Locale.US, "%.0f", slaThreshold)} Mbps)"
+                } else {
+                    "OK • $downStr Mbps down"
+                }
             )
-            if (settings.notifyOnSlowSpeed && record.downloadMbps < settings.slowSpeedThresholdMbps) {
+            if (settings.notifyOnSlowSpeed && isSlaBreach) {
                 postSlowSpeedNotification(record)
             }
             Result.success()

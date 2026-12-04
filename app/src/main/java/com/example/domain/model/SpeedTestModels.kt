@@ -156,12 +156,30 @@ data class UserSettings(
     val httpProtocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
     val singleStreamComparisonEnabled: Boolean = false,
     val monitorIntervalHours: Int = 0,
+    val monitorIntervalMinutes: Int = 0,
     val wifiOnlyBackground: Boolean = true,
+    val requireBatteryNotLow: Boolean = true,
+    val requireChargingForBackground: Boolean = false,
+    val monthlyBackgroundDataCapMb: Int = 500,
+    val monthlyBackgroundUsedMb: Double = 0.0,
+    val monthlyUsageMonthKey: String = "",
     val notifyOnSlowSpeed: Boolean = false,
     val slowSpeedThresholdMbps: Double = 25.0,
+    val ispPromisedDownloadMbps: Double = 100.0,
+    val slaAlertThresholdPercent: Int = 70,
     val lastBackgroundRunMillis: Long = 0L,
     val lastBackgroundStatus: String = "Not scheduled"
-)
+) {
+    val effectiveMonitorMinutes: Int
+        get() = when {
+            monitorIntervalMinutes > 0 -> monitorIntervalMinutes
+            monitorIntervalHours > 0 -> monitorIntervalHours * 60
+            else -> 0
+        }
+
+    val effectiveSlaThresholdMbps: Double
+        get() = (ispPromisedDownloadMbps.coerceAtLeast(1.0) * slaAlertThresholdPercent.coerceIn(10, 100) / 100.0)
+}
 
 data class NetworkEnvironment(
     val transport: NetworkTransport = NetworkTransport.UNKNOWN,

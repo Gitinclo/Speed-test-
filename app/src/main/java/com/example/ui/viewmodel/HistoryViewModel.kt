@@ -6,18 +6,24 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.HistoryRepository
 import com.example.data.local.NetworkHealthRepository
 import com.example.data.local.SettingsRepository
+import com.example.data.subscription.SubscriptionRepository
 import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
+import com.example.domain.subscription.EntitlementState
+import com.example.domain.subscription.IspSlaAnalyzer
+import com.example.domain.subscription.IspSlaReport
+import com.example.domain.subscription.ProFeature
 import com.example.worker.BackgroundMonitorScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -39,29 +45,39 @@ data class HistorySummaryStats(
 data class HistoryUiState(
     val selectedFilter: HistoryFilter = HistoryFilter.ALL,
     val records: List<SpeedTestRecord> = emptyList(),
+    val totalFilteredCount: Int = 0,
+    val hiddenByFreeCapCount: Int = 0,
     val healthLogs: List<NetworkHealthLog> = emptyList(),
     val summary: HistorySummaryStats = HistorySummaryStats(),
+    val slaReport: IspSlaReport = IspSlaAnalyzer.evaluate(emptyList(), 100.0, 70),
+    val hasProAccess: Boolean = false,
     val speedUnit: SpeedUnit = SpeedUnit.MBPS,
     val serverRegion: ServerRegion = ServerRegion.AUTO,
-    val testMode: TestMode = TestMode.QUICK
+    val testMode: TestMode = TestMode.QUICK,
+    val ispPromisedDownloadMbps: Double = 100.0,
+    val slaAlertThresholdPercent: Int = 70
 )
 
 class HistoryViewModel(
     private val historyRepository: HistoryRepository,
     private val networkHealthRepository: NetworkHealthRepository,
     private val settingsRepository: SettingsRepository,
-    private val monitorScheduler: BackgroundMonitorScheduler
+    private val monitorScheduler: BackgroundMonitorScheduler,
+    private val subscriptionRepository: SubscriptionRepository? = null
 ) : ViewModel() {
 
     private val _selectedFilter = MutableStateFlow(HistoryFilter.ALL)
     val selectedFilter: StateFlow<HistoryFilter> = _selectedFilter.asStateFlow()
 
+    private val entitlementFlow = subscriptionRepository?.entitlementFlow ?: flowOf(EntitlementState())
+
     val uiState: StateFlow<HistoryUiState> = combine(
         historyRepository.observeAllRecords(),
         networkHealthRepository.observeRecentLogs(),
         _selectedFilter,
-        settingsRepository.settingsFlow
-    ) { allRecords, healthLogs, filter, settings: UserSettings ->
+        settingsRepository.settingsFlow,
+        entitlementFlow
+    ) { allRecords, healthLogs, filter, settings: UserSettings, entitlement: EntitlementState ->
         val filtered = when (filter) {
             HistoryFilter.ALL -> allRecords
             HistoryFilter.WIFI -> allRecords.filter { it.networkType == "WIFI" }
@@ -69,6 +85,14 @@ class HistoryViewModel(
             HistoryFilter.BACKGROUND -> allRecords.filter { it.isBackgroundCheck }
             HistoryFilter.WIFI_HEALTH -> emptyList()
         }
+        val hasUnlimitedHistory = entitlement.canUse(ProFeature.UNLIMITED_HISTORY)
+        val visibleRecords = if (hasUnlimitedHistory) {
+            filtered
+        } else {
+            filtered.take(EntitlementState.FREE_HISTORY_VISIBLE_LIMIT)
+        }
+        val hiddenCount = (filtered.size - visibleRecords.size).coerceAtLeast(0)
+
         val summary = if (filtered.isEmpty()) {
             HistorySummaryStats()
         } else {
@@ -79,14 +103,25 @@ class HistoryViewModel(
                 avgPingMs = filtered.map { it.pingMs }.average()
             )
         }
+        val slaReport = IspSlaAnalyzer.evaluate(
+            records = filtered,
+            promisedDownloadMbps = settings.ispPromisedDownloadMbps,
+            thresholdPercent = settings.slaAlertThresholdPercent
+        )
         HistoryUiState(
             selectedFilter = filter,
-            records = filtered,
+            records = visibleRecords,
+            totalFilteredCount = filtered.size,
+            hiddenByFreeCapCount = hiddenCount,
             healthLogs = healthLogs,
             summary = summary,
+            slaReport = slaReport,
+            hasProAccess = hasUnlimitedHistory,
             speedUnit = settings.speedUnit,
             serverRegion = settings.serverRegion,
-            testMode = settings.testMode
+            testMode = settings.testMode,
+            ispPromisedDownloadMbps = settings.ispPromisedDownloadMbps,
+            slaAlertThresholdPercent = settings.slaAlertThresholdPercent
         )
     }.stateIn(
         scope = viewModelScope,
@@ -123,7 +158,8 @@ class HistoryViewModel(
             historyRepository: HistoryRepository,
             networkHealthRepository: NetworkHealthRepository,
             settingsRepository: SettingsRepository,
-            monitorScheduler: BackgroundMonitorScheduler
+            monitorScheduler: BackgroundMonitorScheduler,
+            subscriptionRepository: SubscriptionRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -131,7 +167,8 @@ class HistoryViewModel(
                     historyRepository = historyRepository,
                     networkHealthRepository = networkHealthRepository,
                     settingsRepository = settingsRepository,
-                    monitorScheduler = monitorScheduler
+                    monitorScheduler = monitorScheduler,
+                    subscriptionRepository = subscriptionRepository
                 ) as T
             }
         }
