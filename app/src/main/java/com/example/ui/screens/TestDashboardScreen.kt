@@ -726,7 +726,8 @@ fun TestDashboardScreen(
                         record = recordToShare,
                         unit = settings.speedUnit,
                         serverRegion = settings.serverRegion,
-                        testMode = settings.testMode
+                        testMode = settings.testMode,
+                        redactSensitiveFields = settings.redactSensitiveExports
                     )
                     result.onFailure { err ->
                         snackbarHostState.showSnackbar(
@@ -743,7 +744,8 @@ fun TestDashboardScreen(
                         record = recordToShare,
                         unit = settings.speedUnit,
                         serverRegion = settings.serverRegion,
-                        testMode = settings.testMode
+                        testMode = settings.testMode,
+                        redactSensitiveFields = settings.redactSensitiveExports
                     )
                     result.onFailure { err ->
                         snackbarHostState.showSnackbar(
@@ -763,7 +765,8 @@ fun TestDashboardScreen(
                             record = recordToShare,
                             unit = settings.speedUnit,
                             serverRegion = settings.serverRegion,
-                            testMode = settings.testMode
+                            testMode = settings.testMode,
+                            redactSensitiveFields = settings.redactSensitiveExports
                         )
                         result.onFailure { err ->
                             snackbarHostState.showSnackbar(
@@ -785,7 +788,8 @@ fun TestDashboardScreen(
                             serverRegion = settings.serverRegion,
                             testMode = settings.testMode,
                             promisedDownloadMbps = settings.ispPromisedDownloadMbps,
-                            slaThresholdPercent = settings.slaAlertThresholdPercent
+                            slaThresholdPercent = settings.slaAlertThresholdPercent,
+                            redactSensitiveFields = settings.redactSensitiveExports
                         )
                         result.onFailure { err ->
                             snackbarHostState.showSnackbar(

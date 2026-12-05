@@ -155,7 +155,11 @@ class SubscriptionViewModel(
         }
 
         if (activity == null) {
-            activateLocalPreview(tier)
+            if (subscriptionRepository.isLocalPreviewEnabled) {
+                activateLocalPreview(tier)
+            } else {
+                _localStatusMessage.value = "Google Play Billing requires an active foreground screen."
+            }
             return
         }
         when (val result = playBillingClientManager.launchPurchaseFlow(activity, tier, current)) {
@@ -166,8 +170,12 @@ class SubscriptionViewModel(
                 _localStatusMessage.value = result.reason
             }
             is BillingLaunchResult.FallbackToLocalPreview -> {
-                // Play Store SKUs not provisioned for this test/emulator build — seamlessly activate Local Preview
-                activateLocalPreview(tier, prefixNote = "Local Preview activated (${tier.displayName})")
+                if (subscriptionRepository.isLocalPreviewEnabled) {
+                    // Debug build without Play Console SKUs — allow Local Preview testing
+                    activateLocalPreview(tier, prefixNote = "Local Preview activated (${tier.displayName})")
+                } else {
+                    _localStatusMessage.value = "Google Play Billing is unavailable on this device. Please verify Play Store sign-in and try again."
+                }
             }
             is BillingLaunchResult.Error -> {
                 _localStatusMessage.value = result.message

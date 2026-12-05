@@ -303,15 +303,7 @@ object SpeedMath {
     }
 
     fun isValidHttpUrl(rawUrl: String): Boolean {
-        val normalized = normalizeBaseUrl(rawUrl)
-        if (normalized.isBlank()) return false
-        return try {
-            val uri = URI(normalized)
-            val scheme = uri.scheme?.lowercase()
-            (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
-        } catch (_: Exception) {
-            false
-        }
+        return com.example.domain.security.CustomEndpointValidator.isAllowedPublicUrl(rawUrl)
     }
 
     fun extractHost(rawUrl: String): String {

@@ -9,12 +9,15 @@ import com.example.data.network.CustomServerCheckResult
 import com.example.data.network.SpeedTestEngine
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BackendMode
+import com.example.domain.model.HardwareTuningProfile
 import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
+import com.example.domain.security.CustomEndpointValidator
+import com.example.domain.security.EndpointValidationResult
 import com.example.worker.BackgroundMonitorScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,11 +71,12 @@ class SettingsViewModel(
     }
 
     fun verifyCustomServer(url: String) {
-        if (!SpeedMath.isValidHttpUrl(url)) {
-            _verificationState.value = VerificationBannerState.Failure(
-                "Enter a valid http:// or https:// base URL"
-            )
-            return
+        when (val validation = CustomEndpointValidator.validateUrl(url)) {
+            is EndpointValidationResult.Rejected -> {
+                _verificationState.value = VerificationBannerState.Failure(validation.reason)
+                return
+            }
+            is EndpointValidationResult.Allowed -> Unit
         }
         viewModelScope.launch {
             _verificationState.value = VerificationBannerState.Checking
@@ -120,6 +124,18 @@ class SettingsViewModel(
     fun setSaveHistoryEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setSaveHistoryEnabled(enabled)
+        }
+    }
+
+    fun setRedactSensitiveExports(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setRedactSensitiveExports(enabled)
+        }
+    }
+
+    fun setHardwareTuningProfile(profile: HardwareTuningProfile) {
+        viewModelScope.launch {
+            settingsRepository.setHardwareTuningProfile(profile)
         }
     }
 

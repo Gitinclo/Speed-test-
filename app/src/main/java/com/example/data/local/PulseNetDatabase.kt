@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BillingAuditLedgerEntity::class
     ],
     version = 5,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class PulseNetDatabase : RoomDatabase() {
     abstract fun speedTestDao(): SpeedTestDao

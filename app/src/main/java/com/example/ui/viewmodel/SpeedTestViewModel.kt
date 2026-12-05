@@ -290,7 +290,8 @@ class SpeedTestViewModel(
                         warmUpMillis = warmUpMs,
                         loadedPingUrl = endpoints.pingUrl,
                         maxBytes = downloadCapBytes,
-                        protocolPreference = activeSettings.httpProtocolPreference
+                        protocolPreference = activeSettings.httpProtocolPreference,
+                        hardwareTuningProfile = activeSettings.hardwareTuningProfile
                     ) { update ->
                         _uiState.value = SpeedTestUiState.TestingDownload(
                             networkEnv = initialEnv,
@@ -322,7 +323,8 @@ class SpeedTestViewModel(
                                 durationSeconds = 4,
                                 warmUpMillis = 800L,
                                 maxBytes = singleCap,
-                                protocolPreference = activeSettings.httpProtocolPreference
+                                protocolPreference = activeSettings.httpProtocolPreference,
+                                hardwareTuningProfile = activeSettings.hardwareTuningProfile
                             ) { update ->
                                 _uiState.value = SpeedTestUiState.TestingDownload(
                                     networkEnv = initialEnv,
@@ -371,7 +373,8 @@ class SpeedTestViewModel(
                         warmUpMillis = warmUpMs,
                         loadedPingUrl = endpoints.pingUrl,
                         maxBytes = uploadCapBytes,
-                        protocolPreference = activeSettings.httpProtocolPreference
+                        protocolPreference = activeSettings.httpProtocolPreference,
+                        hardwareTuningProfile = activeSettings.hardwareTuningProfile
                     ) { update ->
                         _uiState.value = SpeedTestUiState.TestingUpload(
                             networkEnv = initialEnv,

@@ -374,6 +374,8 @@ fun PulseNetApp(
                             },
                             onSetDataCapMb = settingsViewModel::setDataCapMb,
                             onSetSaveHistoryEnabled = settingsViewModel::setSaveHistoryEnabled,
+                            onSetRedactSensitiveExports = settingsViewModel::setRedactSensitiveExports,
+                            onSetHardwareTuningProfile = settingsViewModel::setHardwareTuningProfile,
                             onSetHttpProtocolPreference = settingsViewModel::setHttpProtocolPreference,
                             onSetSingleStreamComparisonEnabled = settingsViewModel::setSingleStreamComparisonEnabled,
                             onUpdateExtendedProfile = { region, mode, capMb, saveHistory ->

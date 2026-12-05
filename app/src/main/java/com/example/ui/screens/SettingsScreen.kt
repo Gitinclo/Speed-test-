@@ -59,12 +59,15 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BackendMode
+import com.example.domain.model.HardwareTuningProfile
 import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
 import com.example.domain.model.UserSettings
+import com.example.domain.security.CustomEndpointValidator
+import com.example.domain.security.EndpointValidationResult
 import androidx.compose.material3.LinearProgressIndicator
 import com.example.domain.subscription.BillingAuditRecord
 import com.example.domain.subscription.EntitlementState
@@ -121,6 +124,8 @@ fun SettingsScreen(
     onUpdateTestProfile: (ServerRegion, TestMode) -> Unit = { _, _ -> },
     onSetDataCapMb: (Int) -> Unit = {},
     onSetSaveHistoryEnabled: (Boolean) -> Unit = {},
+    onSetRedactSensitiveExports: (Boolean) -> Unit = {},
+    onSetHardwareTuningProfile: (HardwareTuningProfile) -> Unit = {},
     onSetHttpProtocolPreference: (HttpProtocolPreference) -> Unit = {},
     onSetSingleStreamComparisonEnabled: (Boolean) -> Unit = {},
     onUpdateExtendedProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
@@ -241,7 +246,9 @@ fun SettingsScreen(
 
                 if (settings.backendMode == BackendMode.CUSTOM) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    val isUrlValid = urlDraft.isBlank() || SpeedMath.isValidHttpUrl(urlDraft)
+                    val urlValidation = if (urlDraft.isBlank()) null else CustomEndpointValidator.validateUrl(urlDraft)
+                    val rejectedReason = (urlValidation as? EndpointValidationResult.Rejected)?.reason
+                    val isUrlValid = urlValidation == null || urlValidation is EndpointValidationResult.Allowed
                     OutlinedTextField(
                         value = urlDraft,
                         onValueChange = {
@@ -252,8 +259,8 @@ fun SettingsScreen(
                         placeholder = { Text(stringResource(R.string.hint_custom_url)) },
                         singleLine = true,
                         isError = !isUrlValid,
-                        supportingText = if (!isUrlValid) {
-                            { Text(stringResource(R.string.error_invalid_url), color = SignalCoral) }
+                        supportingText = if (rejectedReason != null) {
+                            { Text(rejectedReason, color = SignalCoral) }
                         } else null,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = ElectricCyan,
@@ -265,6 +272,22 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .testTag("custom_url_input")
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianBg)
+                            .border(1.dp, AmberPulse.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("custom_server_privacy_warning")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.warning_custom_server_privacy),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMuted
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -272,7 +295,7 @@ fun SettingsScreen(
                     ) {
                         OutlinedButton(
                             onClick = { onVerifyCustomServer(urlDraft) },
-                            enabled = SpeedMath.isValidHttpUrl(urlDraft) &&
+                            enabled = urlValidation is EndpointValidationResult.Allowed &&
                                 verificationState !is VerificationBannerState.Checking,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -452,6 +475,54 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
+                    text = stringResource(R.string.label_hardware_profile),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = InkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.desc_hardware_profile),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    HardwareTuningProfile.entries.forEach { profile ->
+                        val selected = settings.hardwareTuningProfile == profile
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSetHardwareTuningProfile(profile) },
+                            label = { Text(profile.shortLabel) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = ObsidianBg,
+                                labelColor = SlateMuted,
+                                selectedContainerColor = CardSubtle,
+                                selectedLabelColor = ElectricCyan
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = GraphiteBorder,
+                                selectedBorderColor = ElectricCyan.copy(alpha = 0.7f)
+                            ),
+                            modifier = Modifier.testTag("hardware_profile_${profile.name.lowercase()}")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = settings.hardwareTuningProfile.description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ElectricCyan
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
                     text = stringResource(R.string.label_data_cap),
                     style = MaterialTheme.typography.titleMedium,
                     color = InkPrimary
@@ -506,6 +577,14 @@ fun SettingsScreen(
                     checked = settings.saveHistoryEnabled,
                     onCheckedChange = onSetSaveHistoryEnabled,
                     switchTag = "save_history_switch"
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                SwitchSettingRow(
+                    title = stringResource(R.string.label_redact_exports),
+                    description = stringResource(R.string.desc_redact_exports),
+                    checked = settings.redactSensitiveExports,
+                    onCheckedChange = onSetRedactSensitiveExports,
+                    switchTag = "redact_exports_switch"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(

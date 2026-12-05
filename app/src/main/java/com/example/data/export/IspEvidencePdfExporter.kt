@@ -46,21 +46,23 @@ object IspEvidencePdfExporter {
         testMode: TestMode,
         promisedDownloadMbps: Double,
         slaThresholdPercent: Int,
-        signer: TelemetryIntegritySigner = TelemetryIntegritySigner.forContext(context)
+        signer: TelemetryIntegritySigner = TelemetryIntegritySigner.forContext(context),
+        redactSensitiveFields: Boolean = true
     ): File {
+        val safeRecord = SpeedTestShareExporter.sanitizeForExport(record, redactSensitiveFields)
         val sla = IspSlaAnalyzer.evaluate(
-            records = listOf(record),
+            records = listOf(safeRecord),
             promisedDownloadMbps = promisedDownloadMbps,
             thresholdPercent = slaThresholdPercent
         )
-        val digest = signer.signSlaReport(listOf(record), sla)
+        val digest = signer.signSlaReport(listOf(safeRecord), sla)
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
-        val file = File(dir, "pulsenet_isp_evidence_${record.timestampMillis}.pdf")
+        val file = File(dir, "pulsenet_isp_evidence_${safeRecord.timestampMillis}.pdf")
         renderPdfToFile(
             file = file,
             title = "PulseNet ISP Speed & Telemetry Evidence",
             subtitle = "Single-Run Audit • ${serverRegion.displayName} (${serverRegion.code}) • ${testMode.displayName}",
-            records = listOf(record),
+            records = listOf(safeRecord),
             slaReport = sla,
             integrityDigest = digest
         )
@@ -71,17 +73,19 @@ object IspEvidencePdfExporter {
         context: Context,
         records: List<SpeedTestRecord>,
         slaReport: IspSlaReport,
-        signer: TelemetryIntegritySigner = TelemetryIntegritySigner.forContext(context)
+        signer: TelemetryIntegritySigner = TelemetryIntegritySigner.forContext(context),
+        redactSensitiveFields: Boolean = true
     ): File {
-        val digest = signer.signSlaReport(records, slaReport)
+        val safeRecords = records.map { SpeedTestShareExporter.sanitizeForExport(it, redactSensitiveFields) }
+        val digest = signer.signSlaReport(safeRecords, slaReport)
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
         val file = File(dir, "pulsenet_isp_sla_report_${System.currentTimeMillis()}.pdf")
-        val ispLabel = records.firstOrNull()?.ispName ?: "Unknown ISP"
+        val ispLabel = safeRecords.firstOrNull()?.ispName ?: "Unknown ISP"
         renderPdfToFile(
             file = file,
             title = "PulseNet ISP SLA Compliance & Evidence Report",
-            subtitle = "Provider: $ispLabel • ${records.size} Recorded Measurement(s)",
-            records = records,
+            subtitle = "Provider: $ispLabel • ${safeRecords.size} Recorded Measurement(s)",
+            records = safeRecords,
             slaReport = slaReport,
             integrityDigest = digest
         )
@@ -187,12 +191,14 @@ object IspEvidencePdfExporter {
             val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
             records.take(18).forEach { rec ->
                 val tag = if (rec.downloadMbps < slaReport.thresholdMbps) "BREACH" else "PASS"
+                val netLabel = rec.wifiSsid?.takeIf { it.isNotBlank() }?.let { "${rec.networkType} ($it)" }
+                    ?: rec.networkType
                 add(
                     String.format(
                         Locale.US,
                         "  %s | %s | Down %.1f Mbps | Up %.1f Mbps | Ping %.1f ms | %s",
                         dateFmt.format(Date(rec.timestampMillis)),
-                        rec.networkType,
+                        netLabel,
                         rec.downloadMbps,
                         rec.uploadMbps,
                         rec.pingMs,
@@ -534,7 +540,8 @@ object IspEvidencePdfExporter {
         serverRegion: ServerRegion,
         testMode: TestMode,
         promisedDownloadMbps: Double,
-        slaThresholdPercent: Int
+        slaThresholdPercent: Int,
+        redactSensitiveFields: Boolean = true
     ): Result<Unit> = runCatching {
         enforceExportRateLimit(context, "PDF_SINGLE_RUN_EXPORT")
         val file = withContext(Dispatchers.IO) {
@@ -544,7 +551,8 @@ object IspEvidencePdfExporter {
                 serverRegion = serverRegion,
                 testMode = testMode,
                 promisedDownloadMbps = promisedDownloadMbps,
-                slaThresholdPercent = slaThresholdPercent
+                slaThresholdPercent = slaThresholdPercent,
+                redactSensitiveFields = redactSensitiveFields
             )
         }
         launchPdfShare(
@@ -558,11 +566,17 @@ object IspEvidencePdfExporter {
     suspend fun shareHistoryEvidencePdf(
         context: Context,
         records: List<SpeedTestRecord>,
-        slaReport: IspSlaReport
+        slaReport: IspSlaReport,
+        redactSensitiveFields: Boolean = true
     ): Result<Unit> = runCatching {
         enforceExportRateLimit(context, "PDF_HISTORY_SLA_EXPORT")
         val file = withContext(Dispatchers.IO) {
-            writeHistoryEvidencePdfFile(context, records, slaReport)
+            writeHistoryEvidencePdfFile(
+                context = context,
+                records = records,
+                slaReport = slaReport,
+                redactSensitiveFields = redactSensitiveFields
+            )
         }
         launchPdfShare(
             context = context,

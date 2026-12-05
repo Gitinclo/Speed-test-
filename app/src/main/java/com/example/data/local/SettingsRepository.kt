@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.BackendMode
+import com.example.domain.model.HardwareTuningProfile
 import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedUnit
@@ -37,6 +38,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val TEST_DURATION_SECONDS = intPreferencesKey("test_duration_seconds")
         val DATA_CAP_MB = intPreferencesKey("data_cap_mb")
         val SAVE_HISTORY_ENABLED = booleanPreferencesKey("save_history_enabled")
+        val REDACT_SENSITIVE_EXPORTS = booleanPreferencesKey("redact_sensitive_exports")
+        val HARDWARE_TUNING_PROFILE = stringPreferencesKey("hardware_tuning_profile")
         val HTTP_PROTOCOL_PREFERENCE = stringPreferencesKey("http_protocol_preference")
         val SINGLE_STREAM_COMPARISON_ENABLED = booleanPreferencesKey("single_stream_comparison_enabled")
         val MONITOR_INTERVAL_HOURS = intPreferencesKey("monitor_interval_hours")
@@ -80,6 +83,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                 testDurationSeconds = (prefs[Keys.TEST_DURATION_SECONDS] ?: 12).coerceIn(10, 15),
                 dataCapMb = (prefs[Keys.DATA_CAP_MB] ?: 0).coerceAtLeast(0),
                 saveHistoryEnabled = prefs[Keys.SAVE_HISTORY_ENABLED] ?: true,
+                redactSensitiveExports = prefs[Keys.REDACT_SENSITIVE_EXPORTS] ?: true,
+                hardwareTuningProfile = prefs[Keys.HARDWARE_TUNING_PROFILE]?.let {
+                    runCatching { HardwareTuningProfile.valueOf(it) }.getOrNull()
+                } ?: HardwareTuningProfile.BALANCED,
                 httpProtocolPreference = prefs[Keys.HTTP_PROTOCOL_PREFERENCE]?.let {
                     runCatching { HttpProtocolPreference.valueOf(it) }.getOrNull()
                 } ?: HttpProtocolPreference.AUTO_HTTP2,
@@ -147,6 +154,17 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     suspend fun setSaveHistoryEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.SAVE_HISTORY_ENABLED] = enabled }
+    }
+
+    suspend fun setRedactSensitiveExports(enabled: Boolean) {
+        dataStore.edit { it[Keys.REDACT_SENSITIVE_EXPORTS] = enabled }
+    }
+
+    suspend fun setHardwareTuningProfile(profile: HardwareTuningProfile) {
+        dataStore.edit {
+            it[Keys.HARDWARE_TUNING_PROFILE] = profile.name
+            it[Keys.PARALLEL_STREAMS] = profile.recommendedStreams.coerceIn(4, 8)
+        }
     }
 
     suspend fun setHttpProtocolPreference(preference: HttpProtocolPreference) {

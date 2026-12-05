@@ -18,6 +18,7 @@ import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
 import com.example.domain.model.TestMode
+import com.example.domain.security.PiiRedactor
 import com.example.domain.subscription.AuditVerdict
 import com.example.domain.subscription.QuotaDecision
 import kotlinx.coroutines.Dispatchers
@@ -90,52 +91,67 @@ object SpeedTestShareExporter {
         encodeDefaults = true
     }
 
+    internal fun sanitizeForExport(
+        record: SpeedTestRecord,
+        redactSensitiveFields: Boolean
+    ): SpeedTestRecord {
+        if (!redactSensitiveFields) return record
+        return record.copy(
+            wifiSsid = record.wifiSsid?.takeIf { it.isNotBlank() }?.let { PiiRedactor.redactSsid(it) },
+            ispName = PiiRedactor.redactText(record.ispName),
+            serverHost = PiiRedactor.redactText(record.serverHost),
+            edgeColo = record.edgeColo?.let { PiiRedactor.redactText(it) }
+        )
+    }
+
     fun buildSummaryJson(
         record: SpeedTestRecord,
         unit: SpeedUnit,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): String {
+        val safeRecord = sanitizeForExport(record, redactSensitiveFields)
         val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
         val payload = SpeedTestExportPayload(
             exportedAtIso = isoFormat.format(Date()),
-            measuredAtIso = isoFormat.format(Date(record.timestampMillis)),
-            timestampMillis = record.timestampMillis,
+            measuredAtIso = isoFormat.format(Date(safeRecord.timestampMillis)),
+            timestampMillis = safeRecord.timestampMillis,
             displayUnit = SpeedMath.unitShortLabel(unit),
             testMode = testMode.displayName,
             serverRegion = "${serverRegion.displayName} (${serverRegion.code})",
-            networkType = record.networkType,
-            wifiSsid = record.wifiSsid,
-            ispName = record.ispName,
-            serverHost = record.serverHost,
-            edgeColo = record.edgeColo,
-            downloadMbps = round2(record.downloadMbps),
-            uploadMbps = round2(record.uploadMbps),
-            downloadMBPerSec = round2(SpeedMath.convertMbpsForUnit(record.downloadMbps, SpeedUnit.MB_PER_SEC)),
-            uploadMBPerSec = round2(SpeedMath.convertMbpsForUnit(record.uploadMbps, SpeedUnit.MB_PER_SEC)),
-            downloadGbps = round3(SpeedMath.convertMbpsForUnit(record.downloadMbps, SpeedUnit.GBPS)),
-            uploadGbps = round3(SpeedMath.convertMbpsForUnit(record.uploadMbps, SpeedUnit.GBPS)),
-            singleStreamDownloadMbps = record.singleStreamDownloadMbps?.let { round2(it) },
-            p50DownloadMbps = record.p50DownloadMbps?.let { round2(it) },
-            p95DownloadMbps = record.p95DownloadMbps?.let { round2(it) },
-            p99DownloadMbps = record.p99DownloadMbps?.let { round2(it) },
-            peakDownloadMbps = record.peakDownloadMbps?.let { round2(it) },
-            pingMs = round2(record.pingMs),
-            jitterMs = round2(record.jitterMs),
-            rfc3550JitterMs = record.rfc3550JitterMs?.let { round2(it) },
-            packetLossPercent = record.packetLossPercent?.let { round2(it) },
-            loadedDownloadPingMs = record.loadedDownloadPingMs?.let { round2(it) },
-            loadedUploadPingMs = record.loadedUploadPingMs?.let { round2(it) },
-            bufferbloatGrade = record.bufferbloatGrade?.code,
-            mosScore = record.mosScore?.let { round2(it) },
-            httpProtocol = record.httpProtocol,
-            bytesTransferred = record.bytesTransferred,
-            parallelStreams = record.parallelStreams,
-            durationSeconds = record.durationSeconds,
-            isBackgroundCheck = record.isBackgroundCheck,
-            cappedByDataLimit = record.cappedByDataLimit
+            networkType = safeRecord.networkType,
+            wifiSsid = safeRecord.wifiSsid,
+            ispName = safeRecord.ispName,
+            serverHost = safeRecord.serverHost,
+            edgeColo = safeRecord.edgeColo,
+            downloadMbps = round2(safeRecord.downloadMbps),
+            uploadMbps = round2(safeRecord.uploadMbps),
+            downloadMBPerSec = round2(SpeedMath.convertMbpsForUnit(safeRecord.downloadMbps, SpeedUnit.MB_PER_SEC)),
+            uploadMBPerSec = round2(SpeedMath.convertMbpsForUnit(safeRecord.uploadMbps, SpeedUnit.MB_PER_SEC)),
+            downloadGbps = round3(SpeedMath.convertMbpsForUnit(safeRecord.downloadMbps, SpeedUnit.GBPS)),
+            uploadGbps = round3(SpeedMath.convertMbpsForUnit(safeRecord.uploadMbps, SpeedUnit.GBPS)),
+            singleStreamDownloadMbps = safeRecord.singleStreamDownloadMbps?.let { round2(it) },
+            p50DownloadMbps = safeRecord.p50DownloadMbps?.let { round2(it) },
+            p95DownloadMbps = safeRecord.p95DownloadMbps?.let { round2(it) },
+            p99DownloadMbps = safeRecord.p99DownloadMbps?.let { round2(it) },
+            peakDownloadMbps = safeRecord.peakDownloadMbps?.let { round2(it) },
+            pingMs = round2(safeRecord.pingMs),
+            jitterMs = round2(safeRecord.jitterMs),
+            rfc3550JitterMs = safeRecord.rfc3550JitterMs?.let { round2(it) },
+            packetLossPercent = safeRecord.packetLossPercent?.let { round2(it) },
+            loadedDownloadPingMs = safeRecord.loadedDownloadPingMs?.let { round2(it) },
+            loadedUploadPingMs = safeRecord.loadedUploadPingMs?.let { round2(it) },
+            bufferbloatGrade = safeRecord.bufferbloatGrade?.code,
+            mosScore = safeRecord.mosScore?.let { round2(it) },
+            httpProtocol = safeRecord.httpProtocol,
+            bytesTransferred = safeRecord.bytesTransferred,
+            parallelStreams = safeRecord.parallelStreams,
+            durationSeconds = safeRecord.durationSeconds,
+            isBackgroundCheck = safeRecord.isBackgroundCheck,
+            cappedByDataLimit = safeRecord.cappedByDataLimit
         )
         return prettyJson.encodeToString(payload)
     }
@@ -143,18 +159,22 @@ object SpeedTestShareExporter {
     fun buildSingleRecordCsv(
         record: SpeedTestRecord,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): String = buildHistoryCsv(
         records = listOf(record),
         serverRegionLabel = "${serverRegion.displayName} (${serverRegion.code})",
-        testModeLabel = testMode.displayName
+        testModeLabel = testMode.displayName,
+        redactSensitiveFields = redactSensitiveFields
     )
 
     fun buildHistoryCsv(
         records: List<SpeedTestRecord>,
         serverRegionLabel: String = "",
-        testModeLabel: String = ""
+        testModeLabel: String = "",
+        redactSensitiveFields: Boolean = true
     ): String {
+        val safeRecords = records.map { sanitizeForExport(it, redactSensitiveFields) }
         val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
@@ -192,7 +212,7 @@ object SpeedTestShareExporter {
         ).joinToString(",")
 
         val sb = StringBuilder(header).append('\n')
-        records.forEach { rec ->
+        safeRecords.forEach { rec ->
             val cols = listOf(
                 isoFormat.format(Date(rec.timestampMillis)),
                 rec.timestampMillis.toString(),
@@ -243,8 +263,10 @@ object SpeedTestShareExporter {
         record: SpeedTestRecord,
         unit: SpeedUnit,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): Bitmap {
+        val record = sanitizeForExport(record, redactSensitiveFields)
         val bitmap = Bitmap.createBitmap(IMAGE_WIDTH, IMAGE_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -589,11 +611,15 @@ object SpeedTestShareExporter {
         record: SpeedTestRecord,
         unit: SpeedUnit,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): File {
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
         val file = File(dir, "pulsenet_report_${record.timestampMillis}.json")
-        file.writeText(buildSummaryJson(record, unit, serverRegion, testMode), Charsets.UTF_8)
+        file.writeText(
+            buildSummaryJson(record, unit, serverRegion, testMode, redactSensitiveFields),
+            Charsets.UTF_8
+        )
         return file
     }
 
@@ -602,11 +628,12 @@ object SpeedTestShareExporter {
         record: SpeedTestRecord,
         unit: SpeedUnit,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): File {
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
         val file = File(dir, "pulsenet_summary_${record.timestampMillis}.png")
-        val bitmap = renderSummaryBitmap(record, unit, serverRegion, testMode)
+        val bitmap = renderSummaryBitmap(record, unit, serverRegion, testMode, redactSensitiveFields)
         try {
             FileOutputStream(file).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
@@ -621,21 +648,26 @@ object SpeedTestShareExporter {
         context: Context,
         record: SpeedTestRecord,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): File {
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
         val file = File(dir, "pulsenet_report_${record.timestampMillis}.csv")
-        file.writeText(buildSingleRecordCsv(record, serverRegion, testMode), Charsets.UTF_8)
+        file.writeText(
+            buildSingleRecordCsv(record, serverRegion, testMode, redactSensitiveFields),
+            Charsets.UTF_8
+        )
         return file
     }
 
     fun writeHistoryCsvFile(
         context: Context,
-        records: List<SpeedTestRecord>
+        records: List<SpeedTestRecord>,
+        redactSensitiveFields: Boolean = true
     ): File {
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
         val file = File(dir, "pulsenet_history_${System.currentTimeMillis()}.csv")
-        file.writeText(buildHistoryCsv(records), Charsets.UTF_8)
+        file.writeText(buildHistoryCsv(records, redactSensitiveFields = redactSensitiveFields), Charsets.UTF_8)
         return file
     }
 
@@ -675,10 +707,11 @@ object SpeedTestShareExporter {
         record: SpeedTestRecord,
         unit: SpeedUnit,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): Result<Unit> = runCatching {
         val file = withContext(Dispatchers.IO) {
-            writeImageFile(context, record, unit, serverRegion, testMode)
+            writeImageFile(context, record, unit, serverRegion, testMode, redactSensitiveFields)
         }
         val chooser = buildShareChooserIntent(
             context = context,
@@ -697,10 +730,11 @@ object SpeedTestShareExporter {
         record: SpeedTestRecord,
         unit: SpeedUnit,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): Result<Unit> = runCatching {
         val file = withContext(Dispatchers.IO) {
-            writeJsonFile(context, record, unit, serverRegion, testMode)
+            writeJsonFile(context, record, unit, serverRegion, testMode, redactSensitiveFields)
         }
         val chooser = buildShareChooserIntent(
             context = context,
@@ -719,11 +753,12 @@ object SpeedTestShareExporter {
         record: SpeedTestRecord,
         unit: SpeedUnit,
         serverRegion: ServerRegion,
-        testMode: TestMode
+        testMode: TestMode,
+        redactSensitiveFields: Boolean = true
     ): Result<Unit> = runCatching {
         enforceExportRateLimit(context, "CSV_SINGLE_RUN_EXPORT")
         val file = withContext(Dispatchers.IO) {
-            writeCsvFile(context, record, serverRegion, testMode)
+            writeCsvFile(context, record, serverRegion, testMode, redactSensitiveFields)
         }
         val chooser = buildShareChooserIntent(
             context = context,
@@ -739,11 +774,12 @@ object SpeedTestShareExporter {
 
     suspend fun shareHistoryAsCsv(
         context: Context,
-        records: List<SpeedTestRecord>
+        records: List<SpeedTestRecord>,
+        redactSensitiveFields: Boolean = true
     ): Result<Unit> = runCatching {
         enforceExportRateLimit(context, "CSV_HISTORY_EXPORT")
         val file = withContext(Dispatchers.IO) {
-            writeHistoryCsvFile(context, records)
+            writeHistoryCsvFile(context, records, redactSensitiveFields)
         }
         val uri = FileProvider.getUriForFile(
             context,

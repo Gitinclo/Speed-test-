@@ -58,10 +58,12 @@ class SpeedMathTest {
     }
 
     @Test
-    fun `url normalization and validation handles trailing slash and scheme`() {
+    fun `url normalization and validation handles trailing slash and blocks private SSRF targets`() {
         assertEquals("https://speed.example.com", SpeedMath.normalizeBaseUrl("  https://speed.example.com/  "))
         assertTrue(SpeedMath.isValidHttpUrl("https://speed.example.com/"))
-        assertTrue(SpeedMath.isValidHttpUrl("http://192.168.1.50:8080"))
+        assertTrue(SpeedMath.isValidHttpUrl("http://speed.example.com:8080"))
+        assertFalse(SpeedMath.isValidHttpUrl("http://192.168.1.50:8080"))
+        assertFalse(SpeedMath.isValidHttpUrl("http://127.0.0.1:8080"))
         assertFalse(SpeedMath.isValidHttpUrl("ftp://speed.example.com"))
         assertFalse(SpeedMath.isValidHttpUrl("not a url"))
     }

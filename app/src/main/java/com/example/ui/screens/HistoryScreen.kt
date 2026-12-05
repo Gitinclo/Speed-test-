@@ -155,7 +155,8 @@ fun HistoryScreen(
                                         scope.launch {
                                             SpeedTestShareExporter.shareHistoryAsCsv(
                                                 context = context,
-                                                records = uiState.records
+                                                records = uiState.records,
+                                                redactSensitiveFields = uiState.redactSensitiveExports
                                             )
                                         }
                                     }
@@ -229,7 +230,8 @@ fun HistoryScreen(
                                 IspEvidencePdfExporter.shareHistoryEvidencePdf(
                                     context = context,
                                     records = uiState.records,
-                                    slaReport = uiState.slaReport
+                                    slaReport = uiState.slaReport,
+                                    redactSensitiveFields = uiState.redactSensitiveExports
                                 )
                             }
                         },
@@ -374,7 +376,8 @@ fun HistoryScreen(
                         record = recordToShare,
                         unit = uiState.speedUnit,
                         serverRegion = uiState.serverRegion,
-                        testMode = uiState.testMode
+                        testMode = uiState.testMode,
+                        redactSensitiveFields = uiState.redactSensitiveExports
                     )
                 }
             },
@@ -386,7 +389,8 @@ fun HistoryScreen(
                         record = recordToShare,
                         unit = uiState.speedUnit,
                         serverRegion = uiState.serverRegion,
-                        testMode = uiState.testMode
+                        testMode = uiState.testMode,
+                        redactSensitiveFields = uiState.redactSensitiveExports
                     )
                 }
             },
@@ -401,7 +405,8 @@ fun HistoryScreen(
                             record = recordToShare,
                             unit = uiState.speedUnit,
                             serverRegion = uiState.serverRegion,
-                            testMode = uiState.testMode
+                            testMode = uiState.testMode,
+                            redactSensitiveFields = uiState.redactSensitiveExports
                         )
                     }
                 }
@@ -418,7 +423,8 @@ fun HistoryScreen(
                             serverRegion = uiState.serverRegion,
                             testMode = uiState.testMode,
                             promisedDownloadMbps = uiState.ispPromisedDownloadMbps,
-                            slaThresholdPercent = uiState.slaAlertThresholdPercent
+                            slaThresholdPercent = uiState.slaAlertThresholdPercent,
+                            redactSensitiveFields = uiState.redactSensitiveExports
                         )
                     }
                 }

@@ -55,7 +55,8 @@ data class HistoryUiState(
     val serverRegion: ServerRegion = ServerRegion.AUTO,
     val testMode: TestMode = TestMode.QUICK,
     val ispPromisedDownloadMbps: Double = 100.0,
-    val slaAlertThresholdPercent: Int = 70
+    val slaAlertThresholdPercent: Int = 70,
+    val redactSensitiveExports: Boolean = true
 )
 
 class HistoryViewModel(
@@ -121,7 +122,8 @@ class HistoryViewModel(
             serverRegion = settings.serverRegion,
             testMode = settings.testMode,
             ispPromisedDownloadMbps = settings.ispPromisedDownloadMbps,
-            slaAlertThresholdPercent = settings.slaAlertThresholdPercent
+            slaAlertThresholdPercent = settings.slaAlertThresholdPercent,
+            redactSensitiveExports = settings.redactSensitiveExports
         )
     }.stateIn(
         scope = viewModelScope,

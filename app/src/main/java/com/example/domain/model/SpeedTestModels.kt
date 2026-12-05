@@ -135,6 +135,44 @@ enum class TestMode(
     )
 }
 
+enum class HardwareTuningProfile(
+    val displayName: String,
+    val shortLabel: String,
+    val description: String,
+    val recommendedStreams: Int,
+    val downloadScratchBytes: Int,
+    val uploadChunkBytes: Long,
+    val uploadWriteSliceBytes: Int
+) {
+    BALANCED(
+        displayName = "Balanced Auto",
+        shortLabel = "Balanced",
+        description = "6 streams • 64 KB I/O • suited for most 5G and Wi-Fi 6 phones",
+        recommendedStreams = 6,
+        downloadScratchBytes = 64 * 1024,
+        uploadChunkBytes = 8L * 1024L * 1024L,
+        uploadWriteSliceBytes = 64 * 1024
+    ),
+    MID_RANGE_ECO(
+        displayName = "Mid-Range / 90 Hz Eco",
+        shortLabel = "90 Hz Eco",
+        description = "4 streams • 32 KB I/O • 4 MB chunks to prevent GC pauses on Dimensity/mid-tier SoCs",
+        recommendedStreams = 4,
+        downloadScratchBytes = 32 * 1024,
+        uploadChunkBytes = 4L * 1024L * 1024L,
+        uploadWriteSliceBytes = 32 * 1024
+    ),
+    FLAGSHIP_WIFI7(
+        displayName = "Flagship / Wi-Fi 7 120 Hz",
+        shortLabel = "Wi-Fi 7 120Hz",
+        description = "8 streams • 128 KB I/O • 16 MB chunks to saturate multi-gig Wi-Fi 7 & 5G SA links",
+        recommendedStreams = 8,
+        downloadScratchBytes = 128 * 1024,
+        uploadChunkBytes = 16L * 1024L * 1024L,
+        uploadWriteSliceBytes = 128 * 1024
+    )
+}
+
 enum class NetworkTransport {
     WIFI,
     CELLULAR,
@@ -153,6 +191,8 @@ data class UserSettings(
     val testDurationSeconds: Int = 12,
     val dataCapMb: Int = 0, // 0 = Unlimited
     val saveHistoryEnabled: Boolean = true,
+    val redactSensitiveExports: Boolean = true,
+    val hardwareTuningProfile: HardwareTuningProfile = HardwareTuningProfile.BALANCED,
     val httpProtocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
     val singleStreamComparisonEnabled: Boolean = false,
     val monitorIntervalHours: Int = 0,

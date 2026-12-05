@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.domain.subscription.BillingCatalogOffer
 import com.example.domain.subscription.SubscriptionStatus
@@ -113,6 +114,7 @@ fun SubscriptionPaywallScreen(
     onRunSweeperNow: () -> Unit = {},
     onTestStaleEvent: () -> Unit = {},
     onTestDuplicateReplay: () -> Unit = {},
+    isLocalPreviewEnabled: Boolean = BuildConfig.DEBUG,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -475,112 +477,114 @@ fun SubscriptionPaywallScreen(
                 }
             }
 
-            // Local Entitlement Testing Studio (explicitly labeled for emulator/QA testing)
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(CardElevated)
-                    .border(1.dp, AmberPulse.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                    .padding(14.dp)
-                    .testTag("local_entitlement_tester_card")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            // Local Entitlement Testing Studio (debug-only via BuildConfig.DEBUG)
+            if (isLocalPreviewEnabled) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clickable { showLocalTester = !showLocalTester }
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(CardElevated)
+                        .border(1.dp, AmberPulse.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .padding(14.dp)
+                        .testTag("local_entitlement_tester_card")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable { showLocalTester = !showLocalTester }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Science,
-                            contentDescription = null,
-                            tint = AmberPulse,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column {
-                            Text(
-                                text = stringResource(R.string.pro_local_preview_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = InkPrimary
-                            )
-                            Text(
-                                text = stringResource(R.string.pro_local_preview_subtitle),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SlateMuted
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = if (showLocalTester) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = SlateMuted
-                    )
-                }
-
-                AnimatedVisibility(visible = showLocalTester) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Switch Active Tier",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ElectricCyan
-                        )
                         Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
+                            modifier = Modifier.weight(1f)
                         ) {
-                            SubscriptionTier.entries.forEach { tier ->
-                                val active = uiState.entitlement.tier == tier &&
-                                    (tier == SubscriptionTier.FREE || uiState.entitlement.hasProAccess())
-                                FilterChip(
-                                    selected = active,
-                                    onClick = { onActivateLocalPreviewTier(tier) },
-                                    label = { Text(tier.displayName) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = ObsidianBg,
-                                        labelColor = SlateMuted,
-                                        selectedContainerColor = CardSubtle,
-                                        selectedLabelColor = SignalEmerald
-                                    ),
-                                    modifier = Modifier.testTag("local_tier_${tier.name.lowercase()}")
+                            Icon(
+                                imageVector = Icons.Rounded.Science,
+                                contentDescription = null,
+                                tint = AmberPulse,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.pro_local_preview_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.pro_local_preview_subtitle),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMuted
                                 )
                             }
                         }
-
-                        Text(
-                            text = "Simulate Lifecycle State Machine",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AmberPulse
+                        Icon(
+                            imageVector = if (showLocalTester) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = SlateMuted
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            SubscriptionStatus.entries.forEach { status ->
-                                val selected = uiState.entitlement.status == status
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onSimulateLocalStatus(status) },
-                                    label = { Text(status.canonicalName) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = ObsidianBg,
-                                        labelColor = SlateMuted,
-                                        selectedContainerColor = CardSubtle,
-                                        selectedLabelColor = AmberPulse
-                                    ),
-                                    modifier = Modifier.testTag("local_status_${status.name.lowercase()}")
-                                )
+                    }
+
+                    AnimatedVisibility(visible = showLocalTester) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Switch Active Tier",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ElectricCyan
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                            ) {
+                                SubscriptionTier.entries.forEach { tier ->
+                                    val active = uiState.entitlement.tier == tier &&
+                                        (tier == SubscriptionTier.FREE || uiState.entitlement.hasProAccess())
+                                    FilterChip(
+                                        selected = active,
+                                        onClick = { onActivateLocalPreviewTier(tier) },
+                                        label = { Text(tier.displayName) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = ObsidianBg,
+                                            labelColor = SlateMuted,
+                                            selectedContainerColor = CardSubtle,
+                                            selectedLabelColor = SignalEmerald
+                                        ),
+                                        modifier = Modifier.testTag("local_tier_${tier.name.lowercase()}")
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Simulate Lifecycle State Machine",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AmberPulse
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                            ) {
+                                SubscriptionStatus.entries.forEach { status ->
+                                    val selected = uiState.entitlement.status == status
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSimulateLocalStatus(status) },
+                                        label = { Text(status.canonicalName) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = ObsidianBg,
+                                            labelColor = SlateMuted,
+                                            selectedContainerColor = CardSubtle,
+                                            selectedLabelColor = AmberPulse
+                                        ),
+                                        modifier = Modifier.testTag("local_status_${status.name.lowercase()}")
+                                    )
+                                }
                             }
                         }
                     }

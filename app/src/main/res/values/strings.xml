@@ -280,4 +280,11 @@
     <string name="pro_revoked_notice">Subscription was revoked (refund or voided purchase). Pro access and scheduled jobs were halted immediately.</string>
     <string name="pro_offline_grace_notice">Offline verification window (72h) expired. Reconnect to verify your subscription and re-enable Pro features.</string>
     <string name="pro_proration_banner_title">Exact Minor-Unit Upgrade Proration</string>
+
+    <!-- Security Hardening & Hardware Tuning -->
+    <string name="label_hardware_profile">Device Hardware Profile</string>
+    <string name="desc_hardware_profile">Tunes stream count, I/O buffer size, and upload chunk size to prevent GC pauses on mid-range SoCs or unlock Wi-Fi 7 multi-gig throughput.</string>
+    <string name="label_redact_exports">Redact Sensitive Fields in Exports</string>
+    <string name="desc_redact_exports">Masks Wi-Fi SSIDs and scrubs IP addresses or email identifiers in shared JSON, CSV, PNG, and ISP PDF reports.</string>
+    <string name="warning_custom_server_privacy">Custom server tests transmit requests directly to the public host you enter. Private LAN, loopback, and link-local addresses are blocked by default.</string>
 </resources>

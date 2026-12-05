@@ -2,10 +2,15 @@ package com.example.data.network
 
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.EdgeMetadata
+import com.example.domain.model.HardwareTuningProfile
 import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.UserSettings
+import com.example.domain.security.CustomEndpointValidator
+import com.example.domain.security.EndpointValidationResult
+import com.example.domain.security.SafePublicEndpointDns
+import com.example.domain.security.SafePublicEndpointInterceptor
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -36,7 +41,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.random.Random
 
 @JsonClass(generateAdapter = true)
 data class CloudflareMetaDto(
@@ -108,11 +112,41 @@ class SpeedTestEngine(
             .build()
     }
 
-    internal fun clientForProtocol(preference: HttpProtocolPreference): OkHttpClient =
-        when (preference) {
-            HttpProtocolPreference.AUTO_HTTP2 -> okHttpClient
-            HttpProtocolPreference.FORCE_HTTP1_1 -> http11Client
+    /**
+     * Dedicated isolated OkHttp client pool for 1-Stream Truth Checks so single-flow measurements
+     * never reuse warm multi-stream HTTP/2 sockets or connection pool capacity.
+     */
+    private val singleStreamHttp2Client: OkHttpClient by lazy {
+        val isolatedDispatcher = Dispatcher().apply {
+            maxRequests = 2
+            maxRequestsPerHost = 1
         }
+        okHttpClient.newBuilder()
+            .dispatcher(isolatedDispatcher)
+            .connectionPool(ConnectionPool(1, 30, TimeUnit.SECONDS))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .build()
+    }
+
+    private val singleStreamHttp11Client: OkHttpClient by lazy {
+        val isolatedDispatcher = Dispatcher().apply {
+            maxRequests = 2
+            maxRequestsPerHost = 1
+        }
+        okHttpClient.newBuilder()
+            .dispatcher(isolatedDispatcher)
+            .connectionPool(ConnectionPool(1, 30, TimeUnit.SECONDS))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .build()
+    }
+
+    internal fun clientForProtocol(
+        preference: HttpProtocolPreference,
+        isolatedSingleStream: Boolean = false
+    ): OkHttpClient = when (preference) {
+        HttpProtocolPreference.AUTO_HTTP2 -> if (isolatedSingleStream) singleStreamHttp2Client else okHttpClient
+        HttpProtocolPreference.FORCE_HTTP1_1 -> if (isolatedSingleStream) singleStreamHttp11Client else http11Client
+    }
 
     suspend fun fetchEdgeMetadata(settings: UserSettings): EdgeMetadata = withContext(Dispatchers.IO) {
         val endpoints = BackendEndpoints.resolve(settings)
@@ -153,8 +187,12 @@ class SpeedTestEngine(
 
     suspend fun verifyCustomServer(rawBaseUrl: String): CustomServerCheckResult =
         withContext(Dispatchers.IO) {
+            val validation = CustomEndpointValidator.validateUrl(rawBaseUrl)
+            if (validation is EndpointValidationResult.Rejected) {
+                return@withContext CustomServerCheckResult.Unreachable(validation.reason)
+            }
             val pingUrl = BackendEndpoints.customPingUrl(rawBaseUrl)
-                ?: return@withContext CustomServerCheckResult.Unreachable("Invalid http/https URL")
+                ?: return@withContext CustomServerCheckResult.Unreachable("Invalid public http/https URL")
             val startNs = System.nanoTime()
             val request = noStoreGet(pingUrl)
             try {
@@ -285,8 +323,8 @@ class SpeedTestEngine(
     }
 
     /**
-     * Fast single-TCP-flow download benchmark used to compare single-stream real-world
-     * throughput (e.g. file downloads, 4K streams) against saturated multi-stream capacity.
+     * Fast single-TCP-flow download benchmark executed on an isolated single-stream connection pool
+     * to prevent warm multi-stream HTTP/2 socket reuse from skewing 1-flow truth measurements.
      */
     suspend fun measureSingleStreamDownload(
         downloadUrl: String,
@@ -294,6 +332,7 @@ class SpeedTestEngine(
         warmUpMillis: Long = 800L,
         maxBytes: Long? = null,
         protocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
+        hardwareTuningProfile: HardwareTuningProfile = HardwareTuningProfile.BALANCED,
         onProgress: (TransferProgressUpdate) -> Unit = {}
     ): TransferOutcome = measureDownload(
         downloadUrl = downloadUrl,
@@ -303,6 +342,8 @@ class SpeedTestEngine(
         loadedPingUrl = null,
         maxBytes = maxBytes,
         protocolPreference = protocolPreference,
+        hardwareTuningProfile = hardwareTuningProfile,
+        isolatedSingleStream = true,
         onProgress = onProgress
     )
 
@@ -314,9 +355,14 @@ class SpeedTestEngine(
         loadedPingUrl: String? = null,
         maxBytes: Long? = null,
         protocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
+        hardwareTuningProfile: HardwareTuningProfile = HardwareTuningProfile.BALANCED,
+        isolatedSingleStream: Boolean = false,
         onProgress: (TransferProgressUpdate) -> Unit = {}
     ): TransferOutcome = withContext(Dispatchers.IO) {
-        val activeClient = clientForProtocol(protocolPreference)
+        val activeClient = clientForProtocol(
+            preference = protocolPreference,
+            isolatedSingleStream = isolatedSingleStream
+        )
         val streamCount = parallelStreams.coerceIn(1, MAX_PARALLEL_STREAMS)
         val totalDurationMs = durationSeconds.coerceAtLeast(1) * 1_000L
         val effectiveCap = maxBytes?.takeIf { it > 0L }
@@ -369,9 +415,10 @@ class SpeedTestEngine(
                 )
             }
 
+            val scratchSize = hardwareTuningProfile.downloadScratchBytes.coerceIn(16 * 1024, 128 * 1024)
             val workerJobs = (1..streamCount).map {
                 async {
-                    val scratch = ByteArray(32 * 1024)
+                    val scratch = ByteArray(scratchSize)
                     while (isActive && withinBudget()) {
                         val call = activeClient.newCall(noStoreGet(downloadUrl))
                         try {
@@ -437,6 +484,7 @@ class SpeedTestEngine(
         loadedPingUrl: String? = null,
         maxBytes: Long? = null,
         protocolPreference: HttpProtocolPreference = HttpProtocolPreference.AUTO_HTTP2,
+        hardwareTuningProfile: HardwareTuningProfile = HardwareTuningProfile.BALANCED,
         onProgress: (TransferProgressUpdate) -> Unit = {}
     ): TransferOutcome = withContext(Dispatchers.IO) {
         val activeClient = clientForProtocol(protocolPreference)
@@ -456,7 +504,12 @@ class SpeedTestEngine(
         val loadedSamples = Collections.synchronizedList(mutableListOf<Double>())
         val snapshots = mutableListOf<Pair<Long, Long>>()
         val uiSamples = mutableListOf<SpeedSample>()
-        val randomBuffer = ByteArray(256 * 1024).also { Random.nextBytes(it) }
+        val payloadPool = RotatingPayloadPool(
+            slotCount = RotatingPayloadPool.DEFAULT_SLOT_COUNT,
+            slotSizeBytes = hardwareTuningProfile.uploadWriteSliceBytes.coerceAtLeast(64 * 1024)
+        )
+        val targetChunkBytes = hardwareTuningProfile.uploadChunkBytes
+        val writeSliceBytes = hardwareTuningProfile.uploadWriteSliceBytes
         val startMs = System.currentTimeMillis()
         val endMs = startMs + totalDurationMs
 
@@ -493,20 +546,22 @@ class SpeedTestEngine(
                 )
             }
 
-            val workerJobs = (1..streamCount).map {
+            val workerJobs = (0 until streamCount).map { streamIdx ->
                 async {
                     while (isActive && withinBudget()) {
                         val remainingCap = effectiveCap?.let { (it - totalBytes.get()).coerceAtLeast(0L) }
                         val chunkSize = if (remainingCap != null) {
-                            remainingCap.coerceIn(64L * 1024L, 8L * 1024L * 1024L)
+                            remainingCap.coerceIn(64L * 1024L, targetChunkBytes)
                         } else {
-                            8L * 1024L * 1024L
+                            targetChunkBytes
                         }
                         val body = UncompressibleUploadBody(
-                            randomChunkBuffer = randomBuffer,
+                            payloadPool = payloadPool,
                             totalPayloadBytes = chunkSize,
                             bytesCounter = totalBytes,
-                            isActive = { isActive && withinBudget() }
+                            isActive = { isActive && withinBudget() },
+                            streamIndex = streamIdx,
+                            writeSliceBytes = writeSliceBytes
                         )
                         val request = Request.Builder()
                             .url(appendCacheBuster(uploadUrl))
@@ -729,8 +784,12 @@ class SpeedTestEngine(
                 maxRequests = 64
                 maxRequestsPerHost = 16
             }
+            val endpointGuard = SafePublicEndpointInterceptor()
             return OkHttpClient.Builder()
                 .dispatcher(dispatcher)
+                .dns(SafePublicEndpointDns())
+                .addInterceptor(endpointGuard)
+                .addNetworkInterceptor(endpointGuard)
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                 .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
                 .pingInterval(15, TimeUnit.SECONDS)

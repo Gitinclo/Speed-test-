@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import com.example.data.local.BillingAuditLedgerDao
 import com.example.data.local.BillingAuditLedgerEntity
 import com.example.domain.security.PiiRedactor
@@ -44,13 +45,18 @@ val Context.pulseNetSubscriptionDataStore: DataStore<Preferences> by preferences
  * - Exact-once idempotency key deduplication
  * - Monotonic event clock ordering (stale event rejection)
  * - Immediate revocation clawback callback for cancelling scheduled background jobs
+ * - Debug-only isolation (`BuildConfig.DEBUG`) for local entitlement preview & QA simulations
  * - PII-redacted append-only audit trail for every transition or guardrail block
  */
 class SubscriptionRepository(
     private val dataStore: DataStore<Preferences>,
     private val billingAuditDao: BillingAuditLedgerDao? = null,
-    private val onProAccessLost: (() -> Unit)? = null
+    private val onProAccessLost: (() -> Unit)? = null,
+    private val allowLocalPreview: Boolean = BuildConfig.DEBUG
 ) {
+
+    val isLocalPreviewEnabled: Boolean
+        get() = allowLocalPreview
 
     private object Keys {
         val TIER = stringPreferencesKey("sub_tier")
@@ -206,10 +212,42 @@ class SubscriptionRepository(
         }
     }
 
+    private suspend fun rejectLocalPreviewDisabled(
+        eventType: BillingEventType,
+        tier: SubscriptionTier,
+        nowMillis: Long
+    ): StateTransitionResult.InvalidTransition {
+        val current = getCurrentEntitlement()
+        val reason = "Local Entitlement Preview is disabled in release builds. Use Google Play Billing."
+        recordGuardrailAuditEvent(
+            verdict = AuditVerdict.ILLEGAL_TRANSITION,
+            eventType = "LOCAL_PREVIEW_BLOCKED_RELEASE",
+            note = reason,
+            tier = tier,
+            nowMillis = nowMillis
+        )
+        val rejectedEvent = BillingEvent(
+            idempotencyKey = "blocked_local_preview:${UUID.randomUUID()}",
+            type = eventType,
+            tier = tier,
+            source = EntitlementSource.LOCAL_PREVIEW,
+            occurredAtMillis = nowMillis,
+            note = reason
+        )
+        return StateTransitionResult.InvalidTransition(
+            currentState = current,
+            event = rejectedEvent,
+            reason = reason
+        )
+    }
+
     suspend fun activateLocalPreview(
         tier: SubscriptionTier,
         nowMillis: Long = System.currentTimeMillis()
     ): StateTransitionResult {
+        if (!allowLocalPreview) {
+            return rejectLocalPreviewDisabled(BillingEventType.PURCHASE_ACTIVATED, tier, nowMillis)
+        }
         if (tier == SubscriptionTier.FREE) {
             return resetToFree(source = EntitlementSource.LOCAL_PREVIEW, nowMillis = nowMillis)
         }
@@ -239,6 +277,9 @@ class SubscriptionRepository(
         targetStatus: SubscriptionStatus,
         nowMillis: Long = System.currentTimeMillis()
     ): StateTransitionResult {
+        if (!allowLocalPreview) {
+            return rejectLocalPreviewDisabled(BillingEventType.PURCHASE_ACTIVATED, SubscriptionTier.PRO_ANNUAL, nowMillis)
+        }
         val current = getCurrentEntitlement()
         val baseTs = maxOf(nowMillis, current.lastUpdatedMillis + 1L)
         if (targetStatus == SubscriptionStatus.FREE) {
@@ -306,8 +347,14 @@ class SubscriptionRepository(
      * monotonic ordering blocks out-of-order state regressions.
      */
     suspend fun simulateStaleOutOfOrderEvent(): StateTransitionResult {
+        if (!allowLocalPreview) {
+            return rejectLocalPreviewDisabled(
+                BillingEventType.ENTERED_PAST_DUE,
+                SubscriptionTier.PRO_ANNUAL,
+                System.currentTimeMillis()
+            )
+        }
         val current = getCurrentEntitlement()
-        val staleTimestamp = (current.lastUpdatedMillis - 60_000L).coerceAtLeast(1L)
         if (current.lastUpdatedMillis <= 0L) {
             activateLocalPreview(SubscriptionTier.PRO_ANNUAL)
         }
@@ -329,6 +376,13 @@ class SubscriptionRepository(
      * Guardrail QA lab trigger: replays the most recent idempotency key to prove exact-once deduplication.
      */
     suspend fun simulateDuplicateIdempotencyReplay(): StateTransitionResult {
+        if (!allowLocalPreview) {
+            return rejectLocalPreviewDisabled(
+                BillingEventType.RENEWED,
+                SubscriptionTier.PRO_ANNUAL,
+                System.currentTimeMillis()
+            )
+        }
         var current = getCurrentEntitlement()
         if (current.lastEventIdempotencyKey.isNullOrBlank()) {
             activateLocalPreview(SubscriptionTier.PRO_ANNUAL)
