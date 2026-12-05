@@ -293,3 +293,46 @@ test("kill-switch surfaces Cloud Billing API and Firestore HTTP failures cleanly
     /HTTP 403/
   );
 });
+
+test("kill-switch surfaces Cloud Billing API and Firestore HTTP failures cleanly", async () => {
+  const failingFirestoreStore = new FirestoreRestAlertHistoryStore({
+    projectId: "pulsenet-prod-in",
+    collection: "pulsenet_killswitch_state",
+    tokenProvider: async () => "gcp-metadata-token",
+    fetchImpl: async () => ({ status: 503, ok: false, async json() { return {}; } })
+  });
+
+  await assert.rejects(
+    () => failingFirestoreStore.getLastAlert("pulsenet-prod-in", "2026-12-01T00:00:00Z"),
+    /HTTP 503/
+  );
+
+  const failingBillingClient = {
+    async isBillingEnabled() {
+      throw new Error("Cloud Billing getBillingInfo failed (HTTP 403).");
+    },
+    async disableBilling() {
+      throw new Error("Should not be called when getBillingInfo fails.");
+    }
+  };
+
+  await assert.rejects(
+    () =>
+      evaluateKillSwitch({
+        notification: parseBudgetNotification(
+          encodePubSubBudget({
+            costAmount: 5500,
+            budgetAmount: 5000,
+            currencyCode: "INR",
+            alertThresholdExceeded: 1.0,
+            costIntervalStart: "2026-12-01T00:00:00Z"
+          })
+        ),
+        projectId: "pulsenet-sandbox-in",
+        armed: true,
+        alertHistoryStore: new InMemoryAlertHistoryStore(),
+        billingClient: failingBillingClient
+      }),
+    /HTTP 403/
+  );
+});
