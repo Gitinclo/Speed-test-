@@ -50,8 +50,8 @@ jobs:
             cloud/spend-killswitch/index.mjs \
             cloud/spend-killswitch/lib/*.mjs
 
-      - name: Run Cloud Control Plane & Spend Kill-Switch tests
-        run: node --test cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs
+      - name: Run Cloud Control Plane & Spend Kill-Switch tests with coverage
+        run: node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs
 
       - name: Materialize debug keystore for CI builds
         run: |

@@ -101,9 +101,10 @@ function isRestrictedIpv6(ip) {
  * Sliding-window per-device rate limiter mirroring PulseNet's client-side quota guardrails.
  */
 export class SlidingWindowRateLimiter {
-  constructor({ maxRequests = 120, windowMs = 86_400_000 } = {}) {
+  constructor({ maxRequests = 120, windowMs = 86_400_000, maxTrackedKeys = 50_000 } = {}) {
     this.maxRequests = maxRequests;
     this.windowMs = windowMs;
+    this.maxTrackedKeys = maxTrackedKeys;
     this.buckets = new Map();
   }
 
@@ -123,6 +124,16 @@ export class SlidingWindowRateLimiter {
     }
     active.push(nowMs);
     this.buckets.set(key, active);
+    if (this.buckets.size > this.maxTrackedKeys) {
+      for (const [bucketKey, timestamps] of this.buckets.entries()) {
+        const recent = timestamps.filter((ts) => ts > cutoff);
+        if (recent.length === 0) {
+          this.buckets.delete(bucketKey);
+        } else {
+          this.buckets.set(bucketKey, recent);
+        }
+      }
+    }
     return {
       allowed: true,
       remaining: Math.max(0, this.maxRequests - active.length),
@@ -164,10 +175,6 @@ export function parseDeviceKeyBase64(rawBase64) {
 /**
  * Validates signed device headers (`X-PulseNet-Key-Id`, `X-PulseNet-Timestamp`,
  * `X-PulseNet-Nonce`, `X-PulseNet-Body-Sha256`, `X-PulseNet-Signature`) with replay protection.
- *
- * When `requireRegisteredDeviceKeys` is true (default), rejects unregistered `keyId` values with
- * HTTP 401 and requires a valid constant-time HMAC-SHA256 signature verified against the
- * server-side registered 256-bit key.
  */
 export function verifySignedDeviceHeaders({
   headers,
@@ -179,6 +186,87 @@ export function verifySignedDeviceHeaders({
   requireRegisteredDeviceKeys = true,
   replayWindowMs = 300_000,
   nowMs = Date.now()
+}) {
+  const checked = validateSignatureAndEnvelope({
+    headers,
+    method,
+    path,
+    rawBody,
+    registeredDeviceKeyBytes,
+    requireRegisteredDeviceKeys,
+    replayWindowMs,
+    nowMs
+  });
+  if (!checked.ok) return checked;
+
+  const nonceKey = `${checked.keyId}:${checked.nonce}`;
+  if (seenNonces.has(nonceKey)) {
+    return { ok: false, status: 409, reason: "Duplicate nonce replay detected." };
+  }
+
+  seenNonces.set(nonceKey, nowMs);
+  if (seenNonces.size > 10_000) {
+    for (const [k, seenAt] of seenNonces.entries()) {
+      if (nowMs - seenAt > replayWindowMs * 2) {
+        seenNonces.delete(k);
+      }
+    }
+  }
+  return checked;
+}
+
+/**
+ * Async version of `verifySignedDeviceHeaders` backed by a durable/shared store
+ * (`getDeviceKey` + atomic `claimReplayNonce`).
+ */
+export async function verifySignedDeviceRequest({
+  headers,
+  method,
+  path,
+  rawBody,
+  store,
+  requireRegisteredDeviceKeys = true,
+  replayWindowMs = 300_000,
+  nowMs = Date.now()
+}) {
+  const keyId = String(headers["x-pulsenet-key-id"] ?? "").trim();
+  if (!isValidDeviceKeyId(keyId)) {
+    return { ok: false, status: 401, reason: "Missing or malformed X-PulseNet-Key-Id header." };
+  }
+  const registeredDeviceKeyBytes = await store.getDeviceKey(keyId);
+  const checked = validateSignatureAndEnvelope({
+    headers,
+    method,
+    path,
+    rawBody,
+    registeredDeviceKeyBytes,
+    requireRegisteredDeviceKeys,
+    replayWindowMs,
+    nowMs
+  });
+  if (!checked.ok) return checked;
+
+  const nonceResult = await store.claimReplayNonce(
+    checked.keyId,
+    checked.nonce,
+    nowMs,
+    replayWindowMs * 2
+  );
+  if (!nonceResult.ok) {
+    return { ok: false, status: 409, reason: "Duplicate nonce replay detected." };
+  }
+  return checked;
+}
+
+function validateSignatureAndEnvelope({
+  headers,
+  method,
+  path,
+  rawBody,
+  registeredDeviceKeyBytes,
+  requireRegisteredDeviceKeys,
+  replayWindowMs,
+  nowMs
 }) {
   const keyId = String(headers["x-pulsenet-key-id"] ?? "").trim();
   const tsRaw = String(headers["x-pulsenet-timestamp"] ?? "").trim();
@@ -212,20 +300,6 @@ export function verifySignedDeviceHeaders({
     const expectedSig = hmacSha256Hex(`${canonicalHash}|${timestampMs}`, registeredDeviceKeyBytes);
     if (!constantTimeEqualHex(expectedSig, signature)) {
       return { ok: false, status: 401, reason: "HMAC-SHA256 signature verification failed." };
-    }
-  }
-  const nonceKey = `${keyId}:${nonce}`;
-  if (seenNonces.has(nonceKey)) {
-    return { ok: false, status: 409, reason: "Duplicate nonce replay detected." };
-  }
-
-  seenNonces.set(nonceKey, nowMs);
-  // Bounded nonce cleanup to avoid unbounded memory growth
-  if (seenNonces.size > 10_000) {
-    for (const [k, seenAt] of seenNonces.entries()) {
-      if (nowMs - seenAt > replayWindowMs * 2) {
-        seenNonces.delete(k);
-      }
     }
   }
   return { ok: true, keyId, timestampMs, nonce };

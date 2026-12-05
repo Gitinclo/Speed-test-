@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { createControlPlaneServer } from "../server.mjs";
+import { FirestoreRestControlPlaneStore } from "../lib/firestoreStore.mjs";
+import { createStructuredLogger } from "../lib/logger.mjs";
 import { assertSafePublicHttpsUrl, hmacSha256Hex, sha256Hex } from "../lib/security.mjs";
 
 async function startTestServer(options = {}) {
-  const ctx = createControlPlaneServer(options);
+  const ctx = createControlPlaneServer({ silentLogs: true, ...options });
   await new Promise((resolve) => ctx.server.listen(0, "127.0.0.1", resolve));
   const { port } = ctx.server.address();
   return {
@@ -29,6 +32,90 @@ function buildSignedHeaders({ method, path, rawBody, keyId, keyBytes, timestampM
   };
 }
 
+function signRs256Jwt({ privateKey, kid, payload }) {
+  const headerB64 = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid })).toString("base64url");
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "ascii");
+  const sig = crypto.sign("RSA-SHA256", signingInput, privateKey).toString("base64url");
+  return `${headerB64}.${payloadB64}.${sig}`;
+}
+
+function createMockFirestoreBackend() {
+  const docs = new Map(); // path -> doc object
+  let failNext = false;
+
+  const fetchImpl = async (url, init = {}) => {
+    if (failNext) {
+      failNext = false;
+      return { status: 503, ok: false, async json() { return { error: { code: 503 } }; } };
+    }
+    const parsed = new URL(url);
+    const method = (init.method ?? "GET").toUpperCase();
+
+    if (method === "POST" && parsed.pathname.endsWith(":runQuery")) {
+      const q = JSON.parse(init.body).structuredQuery;
+      const collectionId = q.from[0].collectionId;
+      const filters = q.where.compositeFilter.filters;
+      const targetDevice = filters[0].fieldFilter.value.stringValue;
+      const sinceMs = Number(filters[1].fieldFilter.value.integerValue);
+      const limit = Number(q.limit ?? 50);
+
+      const prefix = `/v1/projects/pulsenet-test/databases/(default)/documents/${collectionId}/`;
+      const matched = [];
+      for (const [key, doc] of docs.entries()) {
+        if (!key.startsWith(prefix)) continue;
+        const f = doc.fields;
+        if (
+          f?.deviceKeyId?.stringValue === targetDevice &&
+          Number(f?.recordTimestampMillis?.integerValue ?? 0) > sinceMs
+        ) {
+          matched.push({ document: doc });
+        }
+      }
+      matched.sort(
+        (a, b) =>
+          Number(a.document.fields.recordTimestampMillis.integerValue) -
+          Number(b.document.fields.recordTimestampMillis.integerValue)
+      );
+      return { status: 200, ok: true, async json() { return matched.slice(0, limit); } };
+    }
+
+    if (method === "POST") {
+      const docId = parsed.searchParams.get("documentId");
+      const fullPath = `${parsed.pathname}/${encodeURIComponent(docId)}`;
+      if (docs.has(fullPath)) {
+        return { status: 409, ok: false, async json() { return { error: { code: 409 } }; } };
+      }
+      const doc = JSON.parse(init.body);
+      docs.set(fullPath, doc);
+      return { status: 200, ok: true, async json() { return doc; } };
+    }
+
+    if (method === "PATCH") {
+      const doc = JSON.parse(init.body);
+      docs.set(parsed.pathname, doc);
+      return { status: 200, ok: true, async json() { return doc; } };
+    }
+
+    if (method === "GET") {
+      if (!docs.has(parsed.pathname)) {
+        return { status: 404, ok: false, async json() { return { error: { code: 404 } }; } };
+      }
+      return { status: 200, ok: true, async json() { return docs.get(parsed.pathname); } };
+    }
+
+    return { status: 405, ok: false, async json() { return {}; } };
+  };
+
+  return {
+    fetchImpl,
+    docs,
+    triggerNextFailure() {
+      failNext = true;
+    }
+  };
+}
+
 test("assertSafePublicHttpsUrl blocks HTTP, loopback, RFC1918, CGNAT, and metadata hosts", () => {
   assert.equal(assertSafePublicHttpsUrl("http://example.com").ok, false);
   assert.equal(assertSafePublicHttpsUrl("https://127.0.0.1/hook").ok, false);
@@ -37,6 +124,22 @@ test("assertSafePublicHttpsUrl blocks HTTP, loopback, RFC1918, CGNAT, and metada
   assert.equal(assertSafePublicHttpsUrl("https://100.64.0.1/api").ok, false);
   assert.equal(assertSafePublicHttpsUrl("https://metadata.google.internal").ok, false);
   assert.equal(assertSafePublicHttpsUrl("https://pulsenet-api-asia-south1.run.app").ok, true);
+});
+
+test("fail-closed startup aborts in production when required secrets are missing", () => {
+  assert.throws(
+    () => createControlPlaneServer({ strictStartupConfig: true }),
+    /Fail-closed startup aborted/
+  );
+
+  const ok = createControlPlaneServer({
+    strictStartupConfig: true,
+    billingSigningSecret: "0123456789abcdef0123456789abcdef",
+    deviceProvisionToken: "provision-secret-token-12345",
+    oidcAudience: "https://pulsenet-control-plane.run.app/v1/billing/rtdn",
+    silentLogs: true
+  });
+  assert.equal(ok.rtdnAuthMode, "google-oidc-jwt");
 });
 
 test("telemetry sync enforces HMAC, redacts PII, deduplicates records, and blocks nonce replay", async () => {
@@ -95,7 +198,7 @@ test("telemetry sync enforces HMAC, redacts PII, deduplicates records, and block
     assert.equal(replay.status, 409);
 
     // Stored record must have PII scrubbed
-    const stored = srv.store.queryTelemetrySince(keyId, 0, 10);
+    const stored = await srv.store.queryTelemetrySince(keyId, 0, 10);
     assert.equal(stored.length, 1);
     assert.ok(!stored[0].redactedNetworkLabel.includes("admin@example.com"));
     assert.ok(!stored[0].redactedNetworkLabel.includes("192.168.1.10"));
@@ -104,7 +207,7 @@ test("telemetry sync enforces HMAC, redacts PII, deduplicates records, and block
   }
 });
 
-test("Play RTDN webhook enforces bearer auth, deduplicates messageId, and backs /v1/billing/verify", async () => {
+test("Play RTDN webhook enforces bearer auth, validates packageName & SKU, deduplicates messageId, and backs /v1/billing/verify", async () => {
   const rtdnToken = "test-rtdn-secret-token";
   const keyId = "devkey999888";
   const keyBytes = Buffer.alloc(32, 0x55);
@@ -115,29 +218,58 @@ test("Play RTDN webhook enforces bearer auth, deduplicates messageId, and backs 
 
   try {
     const purchaseToken = "play-token-xyz-987654";
-    const rtdnData = Buffer.from(
+    const makeEnvelope = (overrides = {}, messageId = "pubsub-msg-001") =>
       JSON.stringify({
-        eventTimeMillis: 1733300050000,
-        subscriptionNotification: {
-          notificationType: 4, // PURCHASED -> ACTIVE
-          purchaseToken,
-          subscriptionId: "pulsenet_pro_annual",
-          expiryTimeMillis: 1764836050000
+        message: {
+          messageId,
+          data: Buffer.from(
+            JSON.stringify({
+              packageName: "com.aistudio.pulsenet.kxwrmq",
+              eventTimeMillis: 1733300050000,
+              subscriptionNotification: {
+                notificationType: 4, // PURCHASED -> ACTIVE
+                purchaseToken,
+                subscriptionId: "pulsenet_pro_annual",
+                expiryTimeMillis: 1764836050000
+              },
+              ...overrides
+            })
+          ).toString("base64")
         }
-      })
-    ).toString("base64");
-
-    const envelope = JSON.stringify({
-      message: { messageId: "pubsub-msg-001", data: rtdnData }
-    });
+      });
 
     // Unauthorized request must fail
     const unauth = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: envelope
+      body: makeEnvelope()
     });
     assert.equal(unauth.status, 401);
+
+    // Wrong Android packageName must be rejected (400)
+    const wrongPkg = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${rtdnToken}` },
+      body: makeEnvelope({ packageName: "com.attacker.spoof" }, "pubsub-msg-badpkg")
+    });
+    assert.equal(wrongPkg.status, 400);
+
+    // Unrecognized subscription SKU must be rejected (400)
+    const wrongSku = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${rtdnToken}` },
+      body: makeEnvelope(
+        {
+          subscriptionNotification: {
+            notificationType: 4,
+            purchaseToken,
+            subscriptionId: "unknown_sku_free_hack"
+          }
+        },
+        "pubsub-msg-badsku"
+      )
+    });
+    assert.equal(wrongSku.status, 400);
 
     // Authorized RTDN applies ACTIVE entitlement
     const okRtdn = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
@@ -146,12 +278,26 @@ test("Play RTDN webhook enforces bearer auth, deduplicates messageId, and backs 
         "Content-Type": "application/json",
         Authorization: `Bearer ${rtdnToken}`
       },
-      body: envelope
+      body: makeEnvelope()
     });
     assert.equal(okRtdn.status, 200);
     const rtdnJson = await okRtdn.json();
     assert.equal(rtdnJson.applied, true);
     assert.equal(rtdnJson.entitlement.authoritativeStatus, "ACTIVE");
+
+    // Duplicate messageId delivery is ignored idempotently
+    const dupRtdn = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${rtdnToken}`
+      },
+      body: makeEnvelope()
+    });
+    assert.equal(dupRtdn.status, 200);
+    const dupJson = await dupRtdn.json();
+    assert.equal(dupJson.applied, false);
+    assert.equal(dupJson.duplicate, true);
 
     // Verify endpoint returns HMAC-signed authoritative ACTIVE decision
     const tokenHash = `tok#${sha256Hex(purchaseToken).slice(0, 12)}`;
@@ -187,6 +333,133 @@ test("Play RTDN webhook enforces bearer auth, deduplicates messageId, and backs 
   }
 });
 
+test("POST /v1/billing/rtdn verifies Google Pub/Sub RS256 OIDC JWT (valid, expired, wrong aud, wrong email, tampered)", async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const publicJwk = { ...publicKey.export({ format: "jwk" }), kid: "google-test-kid-1", use: "sig", alg: "RS256" };
+  const expectedAudience = "https://pulsenet-control-plane-asia-south1.run.app/v1/billing/rtdn";
+  const expectedEmail = "pulsenet-rtdn-push@pulsenet-prod.iam.gserviceaccount.com";
+  const fixedNowMs = 1_765_000_000_000;
+  const fixedNowSec = Math.floor(fixedNowMs / 1000);
+
+  const srv = await startTestServer({
+    oidcAudience: expectedAudience,
+    oidcEmail: expectedEmail,
+    jwksProvider: async () => ({ keys: [publicJwk] }),
+    nowProvider: () => fixedNowMs
+  });
+
+  try {
+    const envelope = JSON.stringify({
+      message: {
+        messageId: "oidc-msg-001",
+        data: Buffer.from(
+          JSON.stringify({
+            packageName: "com.aistudio.pulsenet.kxwrmq",
+            eventTimeMillis: fixedNowMs,
+            subscriptionNotification: {
+              notificationType: 2, // RENEWED -> ACTIVE
+              purchaseToken: "oidc-play-token-123",
+              subscriptionId: "pulsenet_pro_monthly"
+            }
+          })
+        ).toString("base64")
+      }
+    });
+
+    // Wrong audience -> 401
+    const wrongAudJwt = signRs256Jwt({
+      privateKey,
+      kid: "google-test-kid-1",
+      payload: {
+        iss: "https://accounts.google.com",
+        aud: "https://other.example/rtdn",
+        exp: fixedNowSec + 300,
+        email: expectedEmail,
+        email_verified: true
+      }
+    });
+    const resWrongAud = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${wrongAudJwt}` },
+      body: envelope
+    });
+    assert.equal(resWrongAud.status, 401);
+
+    // Expired JWT -> 401
+    const expiredJwt = signRs256Jwt({
+      privateKey,
+      kid: "google-test-kid-1",
+      payload: {
+        iss: "https://accounts.google.com",
+        aud: expectedAudience,
+        exp: fixedNowSec - 600,
+        email: expectedEmail,
+        email_verified: true
+      }
+    });
+    const resExpired = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${expiredJwt}` },
+      body: envelope
+    });
+    assert.equal(resExpired.status, 401);
+
+    // Wrong email -> 401
+    const wrongEmailJwt = signRs256Jwt({
+      privateKey,
+      kid: "google-test-kid-1",
+      payload: {
+        iss: "https://accounts.google.com",
+        aud: expectedAudience,
+        exp: fixedNowSec + 300,
+        email: "attacker@other-project.iam.gserviceaccount.com",
+        email_verified: true
+      }
+    });
+    const resWrongEmail = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${wrongEmailJwt}` },
+      body: envelope
+    });
+    assert.equal(resWrongEmail.status, 401);
+
+    // Valid RS256 OIDC JWT -> 200 OK
+    const validJwt = signRs256Jwt({
+      privateKey,
+      kid: "google-test-kid-1",
+      payload: {
+        iss: "https://accounts.google.com",
+        aud: expectedAudience,
+        exp: fixedNowSec + 300,
+        sub: "100200300",
+        email: expectedEmail,
+        email_verified: true
+      }
+    });
+
+    // Tampered signature -> 401
+    const tamperedJwt = `${validJwt.slice(0, -4)}AAAA`;
+    const resTampered = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tamperedJwt}` },
+      body: envelope
+    });
+    assert.equal(resTampered.status, 401);
+
+    const resOk = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${validJwt}` },
+      body: envelope
+    });
+    assert.equal(resOk.status, 200);
+    const bodyOk = await resOk.json();
+    assert.equal(bodyOk.applied, true);
+    assert.equal(bodyOk.entitlement.authoritativeTier, "PRO_MONTHLY");
+  } finally {
+    await srv.close();
+  }
+});
+
 test("strict mode rejects unregistered keys, supports bearer-protected /v1/devices/register, and enforces HMAC on GET /v1/sync/telemetry", async () => {
   const provisionToken = "provision-secret-token-001";
   const keyId = "device_alpha_001";
@@ -217,18 +490,17 @@ test("strict mode rejects unregistered keys, supports bearer-protected /v1/devic
     });
 
     // 1. Unregistered key must be rejected with 401 in strict mode
-    const unregHeaders = buildSignedHeaders({
-      method: "POST",
-      path: "/v1/sync/telemetry",
-      rawBody: payload,
-      keyId,
-      keyBytes,
-      timestampMs: Date.now(),
-      nonce: "nonce-unreg-0001"
-    });
     const unregResp = await fetch(`${srv.baseUrl}/v1/sync/telemetry`, {
       method: "POST",
-      headers: unregHeaders,
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/sync/telemetry",
+        rawBody: payload,
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "nonce-unreg-0001"
+      }),
       body: payload
     });
     assert.equal(unregResp.status, 401);
@@ -314,6 +586,293 @@ test("strict mode rejects unregistered keys, supports bearer-protected /v1/devic
     const getJson = await signedGet.json();
     assert.equal(getJson.records.length, 1);
     assert.equal(getJson.records[0].downloadMbps, 185.4);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("FirestoreRestControlPlaneStore shares keys, telemetry, entitlements, and atomic replay nonces across two Cloud Run replicas", async () => {
+  const backend = createMockFirestoreBackend();
+  const provisionToken = "multi-replica-provision-secret";
+  const rtdnToken = "multi-replica-rtdn-secret";
+  const sharedBillingSecret = "abcdef0123456789abcdef0123456789";
+
+  const makeReplicaStore = () =>
+    new FirestoreRestControlPlaneStore({
+      projectId: "pulsenet-test",
+      collectionPrefix: "pulsenet",
+      tokenProvider: async () => "mock-gcp-metadata-token",
+      fetchImpl: backend.fetchImpl
+    });
+
+  const loggedLines = [];
+  const logger = createStructuredLogger({
+    service: "pulsenet-test",
+    sink: (line) => loggedLines.push(line)
+  });
+
+  const replicaA = await startTestServer({
+    store: makeReplicaStore(),
+    deviceProvisionToken: provisionToken,
+    rtdnWebhookToken: rtdnToken,
+    billingSigningSecret: sharedBillingSecret,
+    logger
+  });
+  const replicaB = await startTestServer({
+    store: makeReplicaStore(),
+    deviceProvisionToken: provisionToken,
+    rtdnWebhookToken: rtdnToken,
+    billingSigningSecret: sharedBillingSecret,
+    logger
+  });
+
+  try {
+    const health = await (await fetch(`${replicaA.baseUrl}/healthz`)).json();
+    assert.equal(health.storageBackend, "firestore-rest");
+
+    const keyId = "replica_device_01";
+    const keyBytes = Buffer.alloc(32, 0x4b);
+
+    // Register key on Replica A
+    const reg = await fetch(`${replicaA.baseUrl}/v1/devices/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${provisionToken}` },
+      body: JSON.stringify({ keyId, deviceKeyBase64: keyBytes.toString("base64") })
+    });
+    assert.equal(reg.status, 201);
+
+    // Upload telemetry to Replica B using key registered on Replica A
+    const syncBody = JSON.stringify({
+      deviceKeyId: keyId,
+      records: [
+        {
+          recordTimestampMillis: 1733300500000,
+          downloadMbps: 512.8,
+          uploadMbps: 245.6,
+          pingMs: 9.2,
+          jitterMs: 0.9,
+          networkType: "Wi-Fi",
+          redactedNetworkLabel: "Fiber_Office",
+          serverRegion: "BOM",
+          dataUsedMb: 92.4
+        }
+      ]
+    });
+    const sharedSyncHeaders = buildSignedHeaders({
+      method: "POST",
+      path: "/v1/sync/telemetry",
+      rawBody: syncBody,
+      keyId,
+      keyBytes,
+      timestampMs: Date.now(),
+      nonce: "cross-replica-nonce-001"
+    });
+    const syncResp = await fetch(`${replicaB.baseUrl}/v1/sync/telemetry`, {
+      method: "POST",
+      headers: sharedSyncHeaders,
+      body: syncBody
+    });
+    assert.equal(syncResp.status, 200);
+    assert.equal((await syncResp.json()).acceptedCount, 1);
+
+    // Replaying the exact same signed request against Replica A must be blocked with 409!
+    const crossReplicaReplay = await fetch(`${replicaA.baseUrl}/v1/sync/telemetry`, {
+      method: "POST",
+      headers: sharedSyncHeaders,
+      body: syncBody
+    });
+    assert.equal(crossReplicaReplay.status, 409);
+
+    // Query telemetry from Replica A -> sees record written on Replica B
+    const readResp = await fetch(`${replicaA.baseUrl}/v1/sync/telemetry?since=0&limit=10`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path: "/v1/sync/telemetry",
+        rawBody: "",
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "cross-replica-read-001"
+      })
+    });
+    assert.equal(readResp.status, 200);
+    const readJson = await readResp.json();
+    assert.equal(readJson.records.length, 1);
+    assert.equal(readJson.records[0].downloadMbps, 512.8);
+
+    // Ingest RTDN on Replica A, verify on Replica B, and confirm duplicate RTDN ignored on Replica B
+    const rtdnEnvelope = JSON.stringify({
+      message: {
+        messageId: "rtdn-replica-msg-1",
+        data: Buffer.from(
+          JSON.stringify({
+            packageName: "com.aistudio.pulsenet.kxwrmq",
+            eventTimeMillis: 1733300600000,
+            subscriptionNotification: {
+              notificationType: 4,
+              purchaseToken: "multi-replica-play-token",
+              subscriptionId: "pulsenet_pro_lifetime"
+            }
+          })
+        ).toString("base64")
+      }
+    });
+    const rtdnA = await fetch(`${replicaA.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${rtdnToken}` },
+      body: rtdnEnvelope
+    });
+    assert.equal(rtdnA.status, 200);
+    assert.equal((await rtdnA.json()).applied, true);
+
+    const dupB = await fetch(`${replicaB.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${rtdnToken}` },
+      body: rtdnEnvelope
+    });
+    assert.equal(dupB.status, 200);
+    assert.equal((await dupB.json()).duplicate, true);
+
+    const verifyBody = JSON.stringify({
+      deviceKeyId: keyId,
+      purchaseTokenHash: `tok#${sha256Hex("multi-replica-play-token").slice(0, 12)}`
+    });
+    const verifyB = await fetch(`${replicaB.baseUrl}/v1/billing/verify`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/billing/verify",
+        rawBody: verifyBody,
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "replica-b-verify-001"
+      }),
+      body: verifyBody
+    });
+    assert.equal(verifyB.status, 200);
+    const verifyJson = await verifyB.json();
+    assert.equal(verifyJson.verified, true);
+    assert.equal(verifyJson.authoritativeTier, "PRO_LIFETIME");
+
+    // Firestore 503 outage returns controlled 500 and emits structured JSON error log
+    backend.triggerNextFailure();
+    const outageResp = await fetch(`${replicaA.baseUrl}/v1/sync/telemetry?since=0&limit=10`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path: "/v1/sync/telemetry",
+        rawBody: "",
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "outage-read-001"
+      })
+    });
+    assert.equal(outageResp.status, 500);
+    assert.ok(loggedLines.some((l) => l.includes("control_plane_unhandled_error")));
+  } finally {
+    await replicaA.close();
+    await replicaB.close();
+  }
+});
+
+test("enforces concurrent rate limits, time-window reset, replay-window expiry, and per-record complexity caps", async () => {
+  const keyId = "rate_limit_dev_01";
+  const keyBytes = Buffer.alloc(32, 0x22);
+  let nowMs = 1_765_100_000_000;
+
+  const srv = await startTestServer({
+    registeredDeviceKeys: new Map([[keyId, keyBytes]]),
+    maxWindowRequests: 3,
+    windowSeconds: 60,
+    replayWindowMs: 300_000,
+    nowProvider: () => nowMs
+  });
+
+  try {
+    // 1. Expired timestamp (> 300s old) is rejected with 401
+    const expiredResp = await fetch(`${srv.baseUrl}/v1/sync/telemetry?since=0&limit=5`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path: "/v1/sync/telemetry",
+        rawBody: "",
+        keyId,
+        keyBytes,
+        timestampMs: nowMs - 400_000,
+        nonce: "expired-ts-nonce-001"
+      })
+    });
+    assert.equal(expiredResp.status, 401);
+
+    // 2. Fire 5 concurrent valid requests against limit=3 -> 2 succeed (1 used above) + 3 return 429
+    const burst = await Promise.all(
+      [1, 2, 3, 4, 5].map((i) =>
+        fetch(`${srv.baseUrl}/v1/sync/telemetry?since=0&limit=5`, {
+          method: "GET",
+          headers: buildSignedHeaders({
+            method: "GET",
+            path: "/v1/sync/telemetry",
+            rawBody: "",
+            keyId,
+            keyBytes,
+            timestampMs: nowMs,
+            nonce: `concurrent-nonce-00${i}`
+          })
+        })
+      )
+    );
+    const statuses = burst.map((r) => r.status).sort();
+    assert.deepEqual(statuses, [200, 200, 429, 429, 429]);
+
+    // 3. Advance clock past 60s window -> rate limit resets cleanly
+    nowMs += 65_000;
+    const afterReset = await fetch(`${srv.baseUrl}/v1/sync/telemetry?since=0&limit=5`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path: "/v1/sync/telemetry",
+        rawBody: "",
+        keyId,
+        keyBytes,
+        timestampMs: nowMs,
+        nonce: "post-window-reset-001"
+      })
+    });
+    assert.equal(afterReset.status, 200);
+
+    // 4. Oversized single telemetry record (> 2048 bytes) rejected with 400
+    const bloatedBody = JSON.stringify({
+      deviceKeyId: keyId,
+      records: [
+        {
+          recordTimestampMillis: nowMs,
+          downloadMbps: 100,
+          uploadMbps: 50,
+          pingMs: 10,
+          jitterMs: 1,
+          networkType: "Wi-Fi",
+          redactedNetworkLabel: "ok",
+          extraJunkPayload: "x".repeat(2500)
+        }
+      ]
+    });
+    const bloatedResp = await fetch(`${srv.baseUrl}/v1/sync/telemetry`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/sync/telemetry",
+        rawBody: bloatedBody,
+        keyId,
+        keyBytes,
+        timestampMs: nowMs,
+        nonce: "bloated-rec-001"
+      }),
+      body: bloatedBody
+    });
+    assert.equal(bloatedResp.status, 400);
   } finally {
     await srv.close();
   }

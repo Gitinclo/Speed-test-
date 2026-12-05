@@ -234,7 +234,7 @@ class SpeedTestEngineAndWorkerTest {
             args[i] = when (paramTypes[i]) {
                 java.util.UUID::class.java -> java.util.UUID.randomUUID()
                 androidx.work.Data::class.java -> androidx.work.Data.EMPTY
-                java.util.Collection::class.java -> emptyList<String>()
+                Collection::class.java -> emptyList<String>()
                 WorkerParameters.RuntimeExtras::class.java -> WorkerParameters.RuntimeExtras()
                 Int::class.javaPrimitiveType, Int::class.java -> 0
                 java.util.concurrent.Executor::class.java -> java.util.concurrent.Executor { it.run() }

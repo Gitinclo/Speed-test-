@@ -1,6 +1,8 @@
 import { redactText } from "./security.mjs";
 
-const PLAY_NOTIFICATION_TO_STATUS = new Map([
+export const MAX_RECORD_JSON_BYTES = 2_048;
+
+export const PLAY_NOTIFICATION_TO_STATUS = new Map([
   [1, "ACTIVE"],       // SUBSCRIPTION_RECOVERED
   [2, "ACTIVE"],       // SUBSCRIPTION_RENEWED
   [3, "CANCELED"],     // SUBSCRIPTION_CANCELED
@@ -13,18 +15,105 @@ const PLAY_NOTIFICATION_TO_STATUS = new Map([
   [13, "EXPIRED"]      // SUBSCRIPTION_EXPIRED
 ]);
 
+export const ALLOWED_SUBSCRIPTION_IDS = new Set([
+  "pulsenet_pro_monthly",
+  "pulsenet_pro_annual",
+  "pulsenet_pro_lifetime"
+]);
+
+export function mapSubscriptionIdToTier(subscriptionId) {
+  const lower = String(subscriptionId ?? "").toLowerCase();
+  if (lower.includes("lifetime")) return "PRO_LIFETIME";
+  if (lower.includes("annual") || lower.includes("year")) return "PRO_ANNUAL";
+  if (lower.includes("month")) return "PRO_MONTHLY";
+  return "PRO_ANNUAL";
+}
+
+export function sanitizeTelemetryRecord(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const serializedSize = Buffer.byteLength(JSON.stringify(raw), "utf8");
+  if (serializedSize > MAX_RECORD_JSON_BYTES) {
+    throw new Error(`Telemetry record exceeds maximum serialized complexity of ${MAX_RECORD_JSON_BYTES} bytes.`);
+  }
+  const ts = Number(raw.recordTimestampMillis);
+  if (!Number.isFinite(ts) || ts <= 0) {
+    return null;
+  }
+  return {
+    recordTimestampMillis: Math.round(ts),
+    downloadMbps: clampFiniteNumber(raw.downloadMbps, 0, 100_000),
+    uploadMbps: clampFiniteNumber(raw.uploadMbps, 0, 100_000),
+    pingMs: clampFiniteNumber(raw.pingMs, 0, 60_000),
+    jitterMs: clampFiniteNumber(raw.jitterMs, 0, 60_000),
+    loadedDownloadPingMs: clampFiniteNumber(raw.loadedDownloadPingMs, 0, 60_000),
+    loadedUploadPingMs: clampFiniteNumber(raw.loadedUploadPingMs, 0, 60_000),
+    bufferbloatGrade: String(raw.bufferbloatGrade ?? "UNKNOWN").slice(0, 12),
+    networkType: String(raw.networkType ?? "UNKNOWN").slice(0, 24),
+    redactedNetworkLabel: redactText(String(raw.redactedNetworkLabel ?? "Redacted")),
+    serverRegion: redactText(String(raw.serverRegion ?? "AUTO")).slice(0, 48),
+    dataUsedMb: clampFiniteNumber(raw.dataUsedMb, 0, 100_000),
+    isBackground: Boolean(raw.isBackground)
+  };
+}
+
+function clampFiniteNumber(val, min, max) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, n));
+}
+
 /**
- * In-memory pluggable control-plane store designed to mirror Firestore / Cloud SQL Postgres
- * collections (`telemetry_records`, `billing_entitlements`, `rtdn_events`).
+ * In-memory control-plane store implementing the same async interface as
+ * `FirestoreRestControlPlaneStore` for deterministic offline tests and local dev.
  */
 export class ControlPlaneStore {
-  constructor() {
+  constructor({
+    initialDeviceKeys = null,
+    maxRecordsPerDevice = 5_000,
+    maxSeenNonces = 10_000
+  } = {}) {
+    this.deviceKeys = new Map();
+    if (initialDeviceKeys instanceof Map) {
+      for (const [k, v] of initialDeviceKeys.entries()) {
+        this.deviceKeys.set(k, Buffer.from(v));
+      }
+    }
     this.telemetryByDevice = new Map(); // deviceKeyId -> Map<timestampMillis, record>
     this.rtdnProcessedIds = new Set();  // messageId deduplication
     this.entitlementsByTokenHash = new Map(); // purchaseTokenHash -> entitlement record
+    this.seenNonces = new Map(); // `${keyId}:${nonce}` -> expiresAtMs
+    this.maxRecordsPerDevice = maxRecordsPerDevice;
+    this.maxSeenNonces = maxSeenNonces;
   }
 
-  ingestTelemetryBatch(deviceKeyId, records) {
+  async getDeviceKey(keyId) {
+    return this.deviceKeys.get(keyId) ?? null;
+  }
+
+  async saveDeviceKey(keyId, keyBytes) {
+    this.deviceKeys.set(keyId, Buffer.from(keyBytes));
+  }
+
+  async claimReplayNonce(keyId, nonce, nowMs = Date.now(), ttlMs = 600_000) {
+    const nonceKey = `${keyId}:${nonce}`;
+    const existingExpiry = this.seenNonces.get(nonceKey);
+    if (existingExpiry !== undefined && existingExpiry > nowMs) {
+      return { ok: false, duplicate: true };
+    }
+    this.seenNonces.set(nonceKey, nowMs + ttlMs);
+    if (this.seenNonces.size > this.maxSeenNonces) {
+      for (const [k, exp] of this.seenNonces.entries()) {
+        if (exp <= nowMs) {
+          this.seenNonces.delete(k);
+        }
+      }
+    }
+    return { ok: true, duplicate: false };
+  }
+
+  async ingestTelemetryBatch(deviceKeyId, records) {
     let deviceMap = this.telemetryByDevice.get(deviceKeyId);
     if (!deviceMap) {
       deviceMap = new Map();
@@ -36,31 +125,26 @@ export class ControlPlaneStore {
     let watermark = 0;
 
     for (const raw of records) {
-      const ts = Number(raw.recordTimestampMillis);
-      if (!Number.isFinite(ts) || ts <= 0) continue;
-      if (ts > watermark) watermark = ts;
-
-      if (deviceMap.has(ts)) {
+      const sanitized = sanitizeTelemetryRecord(raw);
+      if (!sanitized) continue;
+      if (sanitized.recordTimestampMillis > watermark) {
+        watermark = sanitized.recordTimestampMillis;
+      }
+      if (deviceMap.has(sanitized.recordTimestampMillis)) {
         deduplicatedCount += 1;
         continue;
       }
-
-      deviceMap.set(ts, {
-        recordTimestampMillis: ts,
-        downloadMbps: Number(raw.downloadMbps) || 0,
-        uploadMbps: Number(raw.uploadMbps) || 0,
-        pingMs: Number(raw.pingMs) || 0,
-        jitterMs: Number(raw.jitterMs) || 0,
-        loadedDownloadPingMs: Number(raw.loadedDownloadPingMs) || 0,
-        loadedUploadPingMs: Number(raw.loadedUploadPingMs) || 0,
-        bufferbloatGrade: String(raw.bufferbloatGrade ?? "UNKNOWN").slice(0, 12),
-        networkType: String(raw.networkType ?? "UNKNOWN").slice(0, 24),
-        redactedNetworkLabel: redactText(String(raw.redactedNetworkLabel ?? "Redacted")),
-        serverRegion: redactText(String(raw.serverRegion ?? "AUTO")),
-        dataUsedMb: Number(raw.dataUsedMb) || 0,
-        isBackground: Boolean(raw.isBackground)
-      });
+      deviceMap.set(sanitized.recordTimestampMillis, sanitized);
       acceptedCount += 1;
+    }
+
+    // Bound per-device in-memory retention to prevent unbounded heap growth
+    if (deviceMap.size > this.maxRecordsPerDevice) {
+      const sortedKeys = Array.from(deviceMap.keys()).sort((a, b) => a - b);
+      const overflow = deviceMap.size - this.maxRecordsPerDevice;
+      for (let i = 0; i < overflow; i += 1) {
+        deviceMap.delete(sortedKeys[i]);
+      }
     }
 
     return {
@@ -70,17 +154,18 @@ export class ControlPlaneStore {
     };
   }
 
-  queryTelemetrySince(deviceKeyId, sinceMillis = 0, limit = 50) {
+  async queryTelemetrySince(deviceKeyId, sinceMillis = 0, limit = 50) {
     const deviceMap = this.telemetryByDevice.get(deviceKeyId);
     if (!deviceMap) return [];
     const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50));
+    const safeSince = Math.max(0, Number(sinceMillis) || 0);
     return Array.from(deviceMap.values())
-      .filter((r) => r.recordTimestampMillis > sinceMillis)
+      .filter((r) => r.recordTimestampMillis > safeSince)
       .sort((a, b) => a.recordTimestampMillis - b.recordTimestampMillis)
       .slice(0, safeLimit);
   }
 
-  applyPlayRtdn({
+  async applyPlayRtdn({
     messageId,
     purchaseTokenHash,
     notificationType,
@@ -123,15 +208,7 @@ export class ControlPlaneStore {
     return { applied: true, entitlement: updated };
   }
 
-  getAuthoritativeEntitlement(purchaseTokenHash) {
+  async getAuthoritativeEntitlement(purchaseTokenHash) {
     return this.entitlementsByTokenHash.get(purchaseTokenHash) ?? null;
   }
-}
-
-function mapSubscriptionIdToTier(subscriptionId) {
-  const lower = String(subscriptionId ?? "").toLowerCase();
-  if (lower.includes("lifetime")) return "PRO_LIFETIME";
-  if (lower.includes("annual") || lower.includes("year")) return "PRO_ANNUAL";
-  if (lower.includes("month")) return "PRO_MONTHLY";
-  return "PRO_ANNUAL";
 }

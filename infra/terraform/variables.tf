@@ -1,0 +1,71 @@
+variable "gcp_project_id" {
+  description = "Google Cloud Project ID hosting PulseNet India control plane."
+  type        = string
+}
+
+variable "gcp_project_number" {
+  description = "Numeric Google Cloud Project Number required for Cloud Billing budget filtering."
+  type        = string
+}
+
+variable "gcp_billing_account_id" {
+  description = "Google Cloud Billing Account ID (XXXXXX-XXXXXX-XXXXXX)."
+  type        = string
+}
+
+variable "gcp_region" {
+  description = "Target Google Cloud region (default asia-south1 Mumbai)."
+  type        = string
+  default     = "asia-south1"
+}
+
+variable "environment" {
+  description = "Deployment environment (staging or prod)."
+  type        = string
+  default     = "staging"
+
+  validation {
+    condition     = contains(["staging", "prod"], var.environment)
+    error_message = "environment must be either 'staging' or 'prod'."
+  }
+}
+
+variable "control_plane_image" {
+  description = "Immutable Artifact Registry container image reference (with @sha256 digest)."
+  type        = string
+}
+
+variable "allowed_package_name" {
+  description = "Authorized Android packageName for Google Play RTDN webhook ingestion."
+  type        = string
+  default     = "com.aistudio.pulsenet.kxwrmq"
+}
+
+variable "firestore_collection_prefix" {
+  description = "Firestore collection prefix for shared multi-replica control-plane persistence."
+  type        = string
+  default     = "pulsenet"
+}
+
+variable "rtdn_oidc_audience" {
+  description = "Expected Google Pub/Sub Push OIDC JWT audience URL for /v1/billing/rtdn."
+  type        = string
+}
+
+variable "rtdn_oidc_email" {
+  description = "Expected Google Pub/Sub Push service account email claim for /v1/billing/rtdn."
+  type        = string
+  default     = ""
+}
+
+variable "max_instances" {
+  description = "Maximum Cloud Run replica count for cost-capped horizontal scaling."
+  type        = number
+  default     = 3
+}
+
+variable "monthly_budget_inr" {
+  description = "Monthly INR budget threshold for Pub/Sub spend alerts and kill-switch triggers."
+  type        = number
+  default     = 5000
+}

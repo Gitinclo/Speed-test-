@@ -1,0 +1,165 @@
+name: Cloud Control Plane & Kill-Switch CD
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'cloud/**'
+      - 'infra/**'
+      - 'docs/openapi.yaml'
+      - '.github/workflows/cloud-cd.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'cloud/**'
+      - 'infra/**'
+      - 'docs/openapi.yaml'
+      - '.github/workflows/cloud-cd.yml'
+  workflow_dispatch:
+    inputs:
+      deploy_environment:
+        description: 'Target deployment environment (staging or prod)'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - prod
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cloud-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-scan:
+    name: Node 20 Tests, Coverage & Container Hardening
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Syntax-check all Cloud Control Plane & Kill-Switch modules
+        run: |
+          node --check \
+            cloud/control-plane/server.mjs \
+            cloud/control-plane/lib/*.mjs \
+            cloud/spend-killswitch/index.mjs \
+            cloud/spend-killswitch/lib/*.mjs
+
+      - name: Run Node 20 test suites with built-in coverage report
+        run: |
+          node --test --experimental-test-coverage \
+            cloud/control-plane/test/*.test.mjs \
+            cloud/spend-killswitch/test/*.test.mjs
+
+      - name: Build Control Plane Docker image
+        run: docker build -t pulsenet-control-plane:${{ github.sha }} cloud/control-plane
+
+      - name: Smoke-test container /healthz endpoint with fail-closed env vars
+        run: |
+          docker run -d --name pulsenet-smoke -p 18080:8080 \
+            -e NODE_ENV=production \
+            -e PULSENET_BILLING_SIGNING_SECRET=smoke-test-secret-0123456789abcdef0123456789abcdef \
+            -e PULSENET_DEVICE_PROVISION_TOKEN=smoke-provision-token-0123456789 \
+            -e PLAY_RTDN_OIDC_AUDIENCE=https://staging.pulsenet.example/v1/billing/rtdn \
+            pulsenet-control-plane:${{ github.sha }}
+          trap 'docker rm -f pulsenet-smoke || true' EXIT
+          sleep 2
+          curl -fsS http://127.0.0.1:18080/healthz | grep -q '"status":"ok"'
+
+      - name: Scan container image with Trivy (fail on CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 'pulsenet-control-plane:${{ github.sha }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+
+  deploy-staging:
+    name: Deploy to Staging (asia-south1)
+    needs: test-and-scan
+    if: github.event_name == 'workflow_dispatch'
+    environment: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Workload Identity secrets are configured
+        run: |
+          if [ -z "${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}" ] || [ -z "${{ secrets.GCP_DEPLOYER_SA }}" ] || [ -z "${{ secrets.GCP_PROJECT_ID }}" ]; then
+            echo "Missing required GitHub Secrets: GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOYER_SA, GCP_PROJECT_ID."
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy Control Plane to Staging Cloud Run
+        run: |
+          gcloud run deploy pulsenet-control-plane-staging \
+            --source="./cloud/control-plane" \
+            --region="asia-south1" \
+            --project="${{ secrets.GCP_PROJECT_ID }}" \
+            --service-account="pulsenet-cp-staging@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --min-instances=0 \
+            --max-instances=2 \
+            --memory=256Mi \
+            --cpu=1 \
+            --set-env-vars="NODE_ENV=production,GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }},GCP_REGION=asia-south1,FIRESTORE_COLLECTION_PREFIX=pulsenet_staging,PULSENET_REQUIRE_REGISTERED_KEYS=true" \
+            --set-secrets="PULSENET_BILLING_SIGNING_SECRET=pulsenet-billing-signing-secret-staging:latest,PULSENET_DEVICE_PROVISION_TOKEN=pulsenet-device-provision-token-staging:latest"
+
+  deploy-prod:
+    name: Promote to Production (asia-south1 — Manual Approval)
+    needs: deploy-staging
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_environment == 'prod'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy Control Plane to Production Cloud Run
+        run: |
+          gcloud run deploy pulsenet-control-plane-prod \
+            --source="./cloud/control-plane" \
+            --region="asia-south1" \
+            --project="${{ secrets.GCP_PROJECT_ID }}" \
+            --service-account="pulsenet-cp-prod@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --min-instances=0 \
+            --max-instances=3 \
+            --memory=256Mi \
+            --cpu=1 \
+            --set-env-vars="NODE_ENV=production,GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }},GCP_REGION=asia-south1,FIRESTORE_COLLECTION_PREFIX=pulsenet,PULSENET_REQUIRE_REGISTERED_KEYS=true" \
+            --set-secrets="PULSENET_BILLING_SIGNING_SECRET=pulsenet-billing-signing-secret-prod:latest,PULSENET_DEVICE_PROVISION_TOKEN=pulsenet-device-provision-token-prod:latest"

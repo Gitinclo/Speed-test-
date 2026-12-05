@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
+import { FirestoreRestControlPlaneStore } from "./lib/firestoreStore.mjs";
+import { createStructuredLogger } from "./lib/logger.mjs";
+import { GoogleOidcVerifier } from "./lib/oidc.mjs";
 import {
   SlidingWindowRateLimiter,
   constantTimeEqualHex,
@@ -8,11 +11,61 @@ import {
   isValidDeviceKeyId,
   parseDeviceKeyBase64,
   sha256Hex,
-  verifySignedDeviceHeaders
+  verifySignedDeviceRequest
 } from "./lib/security.mjs";
-import { ControlPlaneStore } from "./lib/store.mjs";
+import { ALLOWED_SUBSCRIPTION_IDS, ControlPlaneStore } from "./lib/store.mjs";
 
 const MAX_BATCH_RECORDS = 50;
+const DEFAULT_ALLOWED_PACKAGE_NAME = "com.aistudio.pulsenet.kxwrmq";
+
+export function createControlPlaneStore({
+  projectId = process.env.GCP_PROJECT_ID ?? "",
+  firestoreCollectionPrefix = process.env.FIRESTORE_COLLECTION_PREFIX ?? "",
+  firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID ?? "(default)",
+  initialDeviceKeys = null,
+  tokenProvider,
+  fetchImpl
+} = {}) {
+  const cleanProject = String(projectId ?? "").trim();
+  const cleanPrefix = String(firestoreCollectionPrefix ?? "").trim();
+  if (cleanProject && cleanPrefix) {
+    return new FirestoreRestControlPlaneStore({
+      projectId: cleanProject,
+      collectionPrefix: cleanPrefix,
+      databaseId: firestoreDatabaseId,
+      tokenProvider,
+      fetchImpl
+    });
+  }
+  return new ControlPlaneStore({ initialDeviceKeys });
+}
+
+export function validateStartupSecrets({
+  strictStartupConfig,
+  billingSigningSecret,
+  deviceProvisionToken,
+  oidcAudience,
+  rtdnWebhookToken
+}) {
+  if (!strictStartupConfig) {
+    return;
+  }
+  const missing = [];
+  if (!billingSigningSecret || billingSigningSecret.trim().length < 32) {
+    missing.push("PULSENET_BILLING_SIGNING_SECRET (>= 32 chars from Secret Manager)");
+  }
+  if (!deviceProvisionToken || deviceProvisionToken.trim().length < 16) {
+    missing.push("PULSENET_DEVICE_PROVISION_TOKEN (>= 16 chars from Secret Manager)");
+  }
+  if (!oidcAudience && !rtdnWebhookToken) {
+    missing.push("PLAY_RTDN_OIDC_AUDIENCE (preferred) or PLAY_RTDN_WEBHOOK_TOKEN");
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `Fail-closed startup aborted: missing required production secrets/config: ${missing.join("; ")}`
+    );
+  }
+}
 
 export function createControlPlaneServer(options = {}) {
   const region = options.region ?? process.env.GCP_REGION ?? "asia-south1";
@@ -20,37 +73,98 @@ export function createControlPlaneServer(options = {}) {
   const maxWindowRequests = Number(options.maxWindowRequests ?? process.env.PULSENET_MAX_WINDOW_REQUESTS ?? 120);
   const windowSeconds = Number(options.windowSeconds ?? process.env.PULSENET_WINDOW_SECONDS ?? 86_400);
   const replayWindowMs = Number(options.replayWindowMs ?? process.env.PULSENET_REPLAY_WINDOW_MS ?? 300_000);
-  const billingSigningSecret =
-    options.billingSigningSecret ??
-    process.env.PULSENET_BILLING_SIGNING_SECRET ??
-    crypto.randomBytes(32).toString("hex");
+  const strictStartupConfig =
+    options.strictStartupConfig !== undefined
+      ? Boolean(options.strictStartupConfig)
+      : (process.env.NODE_ENV ?? "").toLowerCase() === "production";
+
+  const configuredBillingSecret =
+    options.billingSigningSecret ?? process.env.PULSENET_BILLING_SIGNING_SECRET ?? "";
   const rtdnWebhookToken = options.rtdnWebhookToken ?? process.env.PLAY_RTDN_WEBHOOK_TOKEN ?? "";
   const deviceProvisionToken =
     options.deviceProvisionToken ?? process.env.PULSENET_DEVICE_PROVISION_TOKEN ?? "";
+  const oidcAudience = options.oidcAudience ?? process.env.PLAY_RTDN_OIDC_AUDIENCE ?? "";
+  const oidcEmail = options.oidcEmail ?? process.env.PLAY_RTDN_OIDC_EMAIL ?? "";
+  const allowedPackageName =
+    options.allowedPackageName ??
+    process.env.PULSENET_ALLOWED_PACKAGE_NAME ??
+    DEFAULT_ALLOWED_PACKAGE_NAME;
+  const allowedSubscriptionIds = options.allowedSubscriptionIds ?? ALLOWED_SUBSCRIPTION_IDS;
+
+  validateStartupSecrets({
+    strictStartupConfig,
+    billingSigningSecret: configuredBillingSecret,
+    deviceProvisionToken,
+    oidcAudience,
+    rtdnWebhookToken
+  });
+
+  // In non-production local/test runs only, generate a deterministic-length dev secret if unset.
+  const billingSigningSecret =
+    configuredBillingSecret || crypto.randomBytes(32).toString("hex");
+
   const requireRegisteredDeviceKeys =
     options.requireRegisteredDeviceKeys !== undefined
       ? Boolean(options.requireRegisteredDeviceKeys)
       : (process.env.PULSENET_REQUIRE_REGISTERED_KEYS ?? "true").toLowerCase() !== "false";
-  const registeredDeviceKeys = options.registeredDeviceKeys ?? new Map();
-  const store = options.store ?? new ControlPlaneStore();
-  const rateLimiter = options.rateLimiter ?? new SlidingWindowRateLimiter({
-    maxRequests: maxWindowRequests,
-    windowMs: windowSeconds * 1000
-  });
-  const seenNonces = new Map();
+
   const nowProvider = options.nowProvider ?? (() => Date.now());
+  const logger =
+    options.logger ??
+    createStructuredLogger({
+      service: "pulsenet-control-plane",
+      silent: Boolean(options.silentLogs)
+    });
+
+  const store =
+    options.store ??
+    createControlPlaneStore({
+      projectId: options.projectId,
+      firestoreCollectionPrefix: options.firestoreCollectionPrefix,
+      initialDeviceKeys: options.registeredDeviceKeys ?? null,
+      tokenProvider: options.tokenProvider,
+      fetchImpl: options.fetchImpl
+    });
+
+  const oidcVerifier =
+    options.oidcVerifier ??
+    new GoogleOidcVerifier({
+      expectedAudience: oidcAudience,
+      expectedEmail: oidcEmail,
+      jwksProvider: options.jwksProvider ?? null,
+      fetchImpl: options.fetchImpl ?? globalThis.fetch,
+      nowProvider
+    });
+
+  const rateLimiter =
+    options.rateLimiter ??
+    new SlidingWindowRateLimiter({
+      maxRequests: maxWindowRequests,
+      windowMs: windowSeconds * 1000
+    });
+
+  const storageBackend =
+    store instanceof FirestoreRestControlPlaneStore ? "firestore-rest" : "in-memory";
+  const rtdnAuthMode = oidcVerifier.isConfigured()
+    ? "google-oidc-jwt"
+    : rtdnWebhookToken
+      ? "static-bearer"
+      : "unconfigured";
 
   const server = http.createServer(async (req, res) => {
+    const requestId = crypto.randomUUID();
     const reqUrl = new URL(req.url ?? "/", "http://localhost");
     const path = reqUrl.pathname;
     const method = (req.method ?? "GET").toUpperCase();
 
     try {
       if (method === "GET" && path === "/healthz") {
-        return sendJson(res, 200, {
+        return sendJson(res, 200, requestId, {
           status: "ok",
           service: "pulsenet-control-plane",
           region,
+          storageBackend,
+          rtdnAuthMode,
           strictKeyRegistration: requireRegisteredDeviceKeys,
           speedTestEdgeRouting: "Cloudflare Edge ($0 Origin Egress)"
         });
@@ -59,7 +173,7 @@ export function createControlPlaneServer(options = {}) {
       if (method === "GET" && path === "/v1/quota/status") {
         const keyId = String(req.headers["x-pulsenet-key-id"] ?? "anonymous").trim();
         const remaining = rateLimiter.remaining(keyId, nowProvider());
-        return sendJson(res, 200, {
+        return sendJson(res, 200, requestId, {
           region: `${region} (Mumbai)`,
           remainingWindowRequests: remaining,
           maxWindowRequests,
@@ -70,36 +184,45 @@ export function createControlPlaneServer(options = {}) {
 
       if (method === "POST" && path === "/v1/devices/register") {
         if (!deviceProvisionToken) {
-          return sendJson(res, 503, { error: "Device provisioning token is not configured on the server." });
+          return sendJson(res, 503, requestId, {
+            error: "Device provisioning token is not configured on the server."
+          });
         }
         const authHeader = String(req.headers["authorization"] ?? "");
         const presentedToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
         if (!constantTimeEqualHex(sha256Hex(presentedToken), sha256Hex(deviceProvisionToken))) {
-          return sendJson(res, 401, { error: "Unauthorized device provisioning token." });
+          logger.warn("device_register_unauthorized", { requestId, path });
+          return sendJson(res, 401, requestId, { error: "Unauthorized device provisioning token." });
         }
 
-        const rawBody = await readBodyWithLimit(req, maxBodyBytes);
-        if (rawBody === null) {
-          return sendJson(res, 413, { error: `Payload exceeds maximum size of ${maxBodyBytes} bytes.` });
+        const bodyResult = await readBodyWithLimit(req, maxBodyBytes);
+        if (!bodyResult.ok) {
+          return sendJson(res, bodyResult.status, requestId, { error: bodyResult.reason });
         }
+
         let body;
         try {
-          body = JSON.parse(rawBody);
+          body = JSON.parse(bodyResult.body);
         } catch {
-          return sendJson(res, 400, { error: "Invalid JSON request body." });
+          return sendJson(res, 400, requestId, { error: "Invalid JSON request body." });
         }
 
         const keyId = String(body.keyId ?? "").trim();
         if (!isValidDeviceKeyId(keyId)) {
-          return sendJson(res, 400, { error: "Malformed keyId (expected 8-64 alphanumeric/hyphen/underscore chars)." });
+          return sendJson(res, 400, requestId, {
+            error: "Malformed keyId (expected 8-64 alphanumeric/hyphen/underscore chars)."
+          });
         }
         const keyBytes = parseDeviceKeyBase64(body.deviceKeyBase64);
         if (!keyBytes) {
-          return sendJson(res, 400, { error: "Invalid deviceKeyBase64 (expected base64-encoded 32-byte key)." });
+          return sendJson(res, 400, requestId, {
+            error: "Invalid deviceKeyBase64 (expected base64-encoded 32-byte key)."
+          });
         }
 
-        registeredDeviceKeys.set(keyId, keyBytes);
-        return sendJson(res, 201, {
+        await store.saveDeviceKey(keyId, keyBytes);
+        logger.info("device_registered", { requestId, keyId, storageBackend });
+        return sendJson(res, 201, requestId, {
           registered: true,
           keyId,
           keyLengthBytes: keyBytes.length,
@@ -112,31 +235,31 @@ export function createControlPlaneServer(options = {}) {
         const quota = rateLimiter.consume(keyIdHeader || "unknown", nowProvider());
         if (!quota.allowed) {
           res.setHeader("Retry-After", String(quota.retryAfterSeconds));
-          return sendJson(res, 429, {
+          return sendJson(res, 429, requestId, {
             error: "Per-device control-plane rate limit exceeded.",
             retryAfterSeconds: quota.retryAfterSeconds
           });
         }
 
-        const auth = verifySignedDeviceHeaders({
+        const auth = await verifySignedDeviceRequest({
           headers: req.headers,
           method,
           path,
           rawBody: "",
-          seenNonces,
-          registeredDeviceKeyBytes: registeredDeviceKeys.get(keyIdHeader) ?? null,
+          store,
           requireRegisteredDeviceKeys,
           replayWindowMs,
           nowMs: nowProvider()
         });
         if (!auth.ok) {
-          return sendJson(res, auth.status, { error: auth.reason });
+          logger.warn("telemetry_read_rejected", { requestId, status: auth.status, reason: auth.reason });
+          return sendJson(res, auth.status, requestId, { error: auth.reason });
         }
 
-        const since = Number(reqUrl.searchParams.get("since") ?? "0") || 0;
-        const limit = Number(reqUrl.searchParams.get("limit") ?? "50") || 50;
-        const records = store.queryTelemetrySince(auth.keyId, since, limit);
-        return sendJson(res, 200, {
+        const since = Math.max(0, Number(reqUrl.searchParams.get("since") ?? "0") || 0);
+        const limit = Math.max(1, Math.min(200, Number(reqUrl.searchParams.get("limit") ?? "50") || 50));
+        const records = await store.queryTelemetrySince(auth.keyId, since, limit);
+        return sendJson(res, 200, requestId, {
           region: `${region} (Mumbai)`,
           records,
           remainingWindowQuota: quota.remaining
@@ -144,52 +267,63 @@ export function createControlPlaneServer(options = {}) {
       }
 
       if (method === "POST" && (path === "/v1/sync/telemetry" || path === "/v1/billing/verify")) {
-        const rawBody = await readBodyWithLimit(req, maxBodyBytes);
-        if (rawBody === null) {
-          return sendJson(res, 413, { error: `Payload exceeds maximum size of ${maxBodyBytes} bytes.` });
+        const bodyResult = await readBodyWithLimit(req, maxBodyBytes);
+        if (!bodyResult.ok) {
+          return sendJson(res, bodyResult.status, requestId, { error: bodyResult.reason });
         }
+        const rawBody = bodyResult.body;
 
         const keyIdHeader = String(req.headers["x-pulsenet-key-id"] ?? "").trim();
         const quota = rateLimiter.consume(keyIdHeader || "unknown", nowProvider());
         if (!quota.allowed) {
           res.setHeader("Retry-After", String(quota.retryAfterSeconds));
-          return sendJson(res, 429, {
+          return sendJson(res, 429, requestId, {
             error: "Per-device control-plane rate limit exceeded.",
             retryAfterSeconds: quota.retryAfterSeconds
           });
         }
 
-        const auth = verifySignedDeviceHeaders({
+        const auth = await verifySignedDeviceRequest({
           headers: req.headers,
           method,
           path,
           rawBody,
-          seenNonces,
-          registeredDeviceKeyBytes: registeredDeviceKeys.get(keyIdHeader) ?? null,
+          store,
           requireRegisteredDeviceKeys,
           replayWindowMs,
           nowMs: nowProvider()
         });
         if (!auth.ok) {
-          return sendJson(res, auth.status, { error: auth.reason });
+          logger.warn("signed_post_rejected", { requestId, path, status: auth.status, reason: auth.reason });
+          return sendJson(res, auth.status, requestId, { error: auth.reason });
         }
 
         let body;
         try {
           body = JSON.parse(rawBody);
         } catch {
-          return sendJson(res, 400, { error: "Invalid JSON request body." });
+          return sendJson(res, 400, requestId, { error: "Invalid JSON request body." });
         }
 
         if (path === "/v1/sync/telemetry") {
           if (!Array.isArray(body.records)) {
-            return sendJson(res, 400, { error: "Expected 'records' array." });
+            return sendJson(res, 400, requestId, { error: "Expected 'records' array." });
           }
           if (body.records.length > MAX_BATCH_RECORDS) {
-            return sendJson(res, 400, { error: `Batch exceeds maximum of ${MAX_BATCH_RECORDS} records.` });
+            return sendJson(res, 400, requestId, {
+              error: `Batch exceeds maximum of ${MAX_BATCH_RECORDS} records.`
+            });
           }
-          const result = store.ingestTelemetryBatch(auth.keyId, body.records);
-          return sendJson(res, 200, {
+          let result;
+          try {
+            result = await store.ingestTelemetryBatch(auth.keyId, body.records);
+          } catch (err) {
+            if (String(err?.message ?? "").includes("maximum serialized complexity")) {
+              return sendJson(res, 400, requestId, { error: err.message });
+            }
+            throw err;
+          }
+          return sendJson(res, 200, requestId, {
             acceptedCount: result.acceptedCount,
             deduplicatedCount: result.deduplicatedCount,
             serverWatermarkMillis: result.serverWatermarkMillis,
@@ -200,7 +334,7 @@ export function createControlPlaneServer(options = {}) {
 
         // POST /v1/billing/verify
         const purchaseTokenHash = String(body.purchaseTokenHash ?? "").trim();
-        const authoritative = store.getAuthoritativeEntitlement(purchaseTokenHash);
+        const authoritative = await store.getAuthoritativeEntitlement(purchaseTokenHash);
         const now = nowProvider();
         const eventId = authoritative?.lastMessageId ?? `verify_${crypto.randomBytes(6).toString("hex")}`;
         const authoritativeTier = authoritative?.authoritativeTier ?? "FREE";
@@ -210,7 +344,7 @@ export function createControlPlaneServer(options = {}) {
         const canonicalReply = `${verified}|${authoritativeTier}|${authoritativeStatus}|${expiresAtMillis ?? 0}|${eventId}|${now}`;
         const serverSignatureHex = hmacSha256Hex(canonicalReply, billingSigningSecret);
 
-        return sendJson(res, 200, {
+        return sendJson(res, 200, requestId, {
           verified,
           authoritativeTier,
           authoritativeStatus,
@@ -226,58 +360,106 @@ export function createControlPlaneServer(options = {}) {
       }
 
       if (method === "POST" && path === "/v1/billing/rtdn") {
-        if (!rtdnWebhookToken) {
-          return sendJson(res, 503, { error: "RTDN webhook verification token is not configured on the server." });
-        }
         const authHeader = String(req.headers["authorization"] ?? "");
         const presentedToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-        if (!constantTimeEqualHex(sha256Hex(presentedToken), sha256Hex(rtdnWebhookToken))) {
-          return sendJson(res, 401, { error: "Unauthorized Pub/Sub RTDN push token." });
+
+        if (oidcVerifier.isConfigured()) {
+          const oidcResult = await oidcVerifier.verifyBearerToken(presentedToken);
+          if (!oidcResult.ok) {
+            logger.warn("rtdn_oidc_rejected", { requestId, status: oidcResult.status, reason: oidcResult.reason });
+            return sendJson(res, oidcResult.status, requestId, { error: oidcResult.reason });
+          }
+        } else if (rtdnWebhookToken) {
+          if (!constantTimeEqualHex(sha256Hex(presentedToken), sha256Hex(rtdnWebhookToken))) {
+            logger.warn("rtdn_bearer_rejected", { requestId });
+            return sendJson(res, 401, requestId, { error: "Unauthorized Pub/Sub RTDN push token." });
+          }
+        } else {
+          return sendJson(res, 503, requestId, {
+            error: "RTDN authentication (OIDC audience or bearer token) is not configured on the server."
+          });
         }
 
-        const rawBody = await readBodyWithLimit(req, maxBodyBytes);
-        if (rawBody === null) {
-          return sendJson(res, 413, { error: "RTDN payload too large." });
+        const bodyResult = await readBodyWithLimit(req, maxBodyBytes);
+        if (!bodyResult.ok) {
+          return sendJson(res, bodyResult.status, requestId, { error: bodyResult.reason });
         }
+
         let envelope;
         try {
-          envelope = JSON.parse(rawBody);
+          envelope = JSON.parse(bodyResult.body);
         } catch {
-          return sendJson(res, 400, { error: "Malformed Pub/Sub JSON envelope." });
+          return sendJson(res, 400, requestId, { error: "Malformed Pub/Sub JSON envelope." });
         }
 
         const msg = envelope?.message;
         if (!msg?.data || !msg?.messageId) {
-          return sendJson(res, 400, { error: "Missing Pub/Sub message.data or message.messageId." });
+          return sendJson(res, 400, requestId, {
+            error: "Missing Pub/Sub message.data or message.messageId."
+          });
         }
 
         let rtdn;
         try {
           rtdn = JSON.parse(Buffer.from(String(msg.data), "base64").toString("utf8"));
         } catch {
-          return sendJson(res, 400, { error: "Malformed base64 RTDN notification data." });
+          return sendJson(res, 400, requestId, { error: "Malformed base64 RTDN notification data." });
+        }
+
+        const rtdnPackageName = String(rtdn?.packageName ?? "").trim();
+        if (allowedPackageName && rtdnPackageName !== allowedPackageName) {
+          logger.warn("rtdn_package_mismatch", { requestId, presentedPackage: rtdnPackageName || "missing" });
+          return sendJson(res, 400, requestId, {
+            error: `RTDN packageName mismatch (expected ${allowedPackageName}).`
+          });
         }
 
         const sub = rtdn?.subscriptionNotification;
         if (!sub?.purchaseToken || !sub?.notificationType) {
-          return sendJson(res, 200, { ignored: true, reason: "Non-subscription RTDN notification." });
+          return sendJson(res, 200, requestId, {
+            ignored: true,
+            reason: "Non-subscription RTDN notification."
+          });
+        }
+
+        const subscriptionId = String(sub.subscriptionId ?? "").trim();
+        if (!allowedSubscriptionIds.has(subscriptionId)) {
+          logger.warn("rtdn_sku_rejected", { requestId, subscriptionId: subscriptionId || "missing" });
+          return sendJson(res, 400, requestId, {
+            error: `Unrecognized Play subscriptionId: ${subscriptionId || "(empty)"}`
+          });
         }
 
         const tokenHash = `tok#${sha256Hex(String(sub.purchaseToken)).slice(0, 12)}`;
-        const outcome = store.applyPlayRtdn({
+        const outcome = await store.applyPlayRtdn({
           messageId: String(msg.messageId),
           purchaseTokenHash: tokenHash,
           notificationType: Number(sub.notificationType),
-          subscriptionId: String(sub.subscriptionId ?? "pulsenet_pro_annual"),
+          subscriptionId,
           eventTimeMillis: Number(rtdn.eventTimeMillis) || nowProvider(),
           expiresAtMillis: sub.expiryTimeMillis ? Number(sub.expiryTimeMillis) : null
         });
-        return sendJson(res, 200, outcome);
+        logger.info("rtdn_processed", {
+          requestId,
+          messageId: String(msg.messageId),
+          applied: Boolean(outcome.applied),
+          duplicate: Boolean(outcome.duplicate)
+        });
+        return sendJson(res, 200, requestId, outcome);
       }
 
-      return sendJson(res, 404, { error: "Not found" });
-    } catch {
-      return sendJson(res, 500, { error: "Internal control-plane error." });
+      return sendJson(res, 404, requestId, { error: "Not found" });
+    } catch (err) {
+      logger.error("control_plane_unhandled_error", {
+        requestId,
+        method,
+        path,
+        errorName: err?.name ?? "Error",
+        errorMessage: err?.message ?? "Internal control-plane error."
+      });
+      if (!res.headersSent) {
+        return sendJson(res, 500, requestId, { error: "Internal control-plane error." });
+      }
     }
   });
 
@@ -286,38 +468,68 @@ export function createControlPlaneServer(options = {}) {
     store,
     rateLimiter,
     billingSigningSecret,
-    registeredDeviceKeys,
+    storageBackend,
+    rtdnAuthMode,
     requireRegisteredDeviceKeys
   };
 }
 
-function readBodyWithLimit(req, maxBytes) {
-  return new Promise((resolve, reject) => {
+export function readBodyWithLimit(req, maxBytes) {
+  return new Promise((resolve) => {
     const chunks = [];
     let total = 0;
-    let exceeded = false;
-    req.on("data", (chunk) => {
+    let settled = false;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      req.removeListener("data", onData);
+      req.removeListener("end", onEnd);
+      req.removeListener("error", onError);
+      req.removeListener("aborted", onAborted);
+      resolve(result);
+    };
+
+    const onData = (chunk) => {
       total += chunk.length;
       if (total > maxBytes) {
-        exceeded = true;
+        req.pause();
+        finish({
+          ok: false,
+          status: 413,
+          reason: `Payload exceeds maximum size of ${maxBytes} bytes.`
+        });
         return;
       }
       chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (exceeded) return resolve(null);
-      resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    req.on("error", reject);
+    };
+
+    const onEnd = () => {
+      finish({ ok: true, body: Buffer.concat(chunks).toString("utf8") });
+    };
+
+    const onError = () => {
+      finish({ ok: false, status: 400, reason: "Request stream error while reading payload." });
+    };
+
+    const onAborted = () => {
+      finish({ ok: false, status: 400, reason: "Request stream was aborted before completion." });
+    };
+
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
+    req.on("aborted", onAborted);
   });
 }
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, requestId, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
+    "X-Request-Id": requestId,
     "Content-Length": Buffer.byteLength(body, "utf8")
   });
   res.end(body);
@@ -328,14 +540,14 @@ const isDirectEntry =
 
 if (isDirectEntry) {
   const port = Number(process.env.PORT ?? 8080);
-  const { server } = createControlPlaneServer();
+  const logger = createStructuredLogger({ service: "pulsenet-control-plane" });
+  const { server, storageBackend, rtdnAuthMode } = createControlPlaneServer({ logger });
   server.listen(port, "0.0.0.0", () => {
-    console.log(
-      JSON.stringify({
-        event: "pulsenet_control_plane_started",
-        port,
-        region: process.env.GCP_REGION ?? "asia-south1"
-      })
-    );
+    logger.info("pulsenet_control_plane_started", {
+      port,
+      region: process.env.GCP_REGION ?? "asia-south1",
+      storageBackend,
+      rtdnAuthMode
+    });
   });
 }

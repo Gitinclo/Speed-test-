@@ -1,0 +1,375 @@
+openapi: 3.1.0
+info:
+  title: PulseNet Cloud Control Plane API
+  version: 1.1.0
+  description: >
+    Zero-dependency Google Cloud Run (asia-south1) control plane for PulseNet Android.
+    Handles device key provisioning, PII-redacted multi-device telemetry sync,
+    Google Play Real-Time Developer Notifications (RTDN), and authoritative billing verification.
+    High-bandwidth speed-test payload traffic stays exclusively on Cloudflare Edge.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: https://pulsenet-control-plane-asia-south1.run.app
+    description: Google Cloud Run (asia-south1 Mumbai) Production
+  - url: https://pulsenet-control-plane-staging-asia-south1.run.app
+    description: Google Cloud Run (asia-south1 Mumbai) Staging
+components:
+  securitySchemes:
+    DeviceHmacHeaders:
+      type: apiKey
+      in: header
+      name: X-PulseNet-Signature
+      description: >
+        Per-device HMAC-SHA256 request signing requiring five headers:
+        X-PulseNet-Key-Id, X-PulseNet-Timestamp (epoch ms within +/-300s),
+        X-PulseNet-Nonce (unique 8-128 char token), X-PulseNet-Body-Sha256, and
+        X-PulseNet-Signature (`HMAC-SHA256(SHA256(METHOD|PATH|TS|NONCE|BODY_SHA)|TS, keyBytes)`).
+    ProvisioningBearer:
+      type: http
+      scheme: bearer
+      description: Server-side PULSENET_DEVICE_PROVISION_TOKEN verified in constant time.
+    PubSubOidcJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Google-signed Pub/Sub Push OIDC RS256 JWT verified against Google JWKS
+        (iss, aud, exp, and optional service account email claim).
+  parameters:
+    KeyIdHeader:
+      name: X-PulseNet-Key-Id
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{8,64}$'
+    TimestampHeader:
+      name: X-PulseNet-Timestamp
+      in: header
+      required: true
+      schema:
+        type: string
+        description: Client UTC timestamp in epoch milliseconds within +/-300000 ms.
+    NonceHeader:
+      name: X-PulseNet-Nonce
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+    BodyShaHeader:
+      name: X-PulseNet-Body-Sha256
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
+    SignatureHeader:
+      name: X-PulseNet-Signature
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        retryAfterSeconds:
+          type: integer
+          minimum: 1
+    TelemetryRecord:
+      type: object
+      required: [recordTimestampMillis, downloadMbps, uploadMbps, pingMs, jitterMs, networkType, redactedNetworkLabel, serverRegion, dataUsedMb]
+      properties:
+        recordTimestampMillis:
+          type: integer
+          format: int64
+        downloadMbps:
+          type: number
+          minimum: 0
+          maximum: 100000
+        uploadMbps:
+          type: number
+          minimum: 0
+          maximum: 100000
+        pingMs:
+          type: number
+          minimum: 0
+          maximum: 60000
+        jitterMs:
+          type: number
+          minimum: 0
+          maximum: 60000
+        loadedDownloadPingMs:
+          type: number
+          minimum: 0
+          maximum: 60000
+        loadedUploadPingMs:
+          type: number
+          minimum: 0
+          maximum: 60000
+        bufferbloatGrade:
+          type: string
+          maxLength: 12
+        networkType:
+          type: string
+          maxLength: 24
+        redactedNetworkLabel:
+          type: string
+          maxLength: 160
+        serverRegion:
+          type: string
+          maxLength: 48
+        dataUsedMb:
+          type: number
+          minimum: 0
+          maximum: 100000
+        isBackground:
+          type: boolean
+    BillingVerifyResponse:
+      type: object
+      required: [verified, authoritativeTier, authoritativeStatus, serverEventId, serverTimestampMillis, serverSignatureHex, region, message]
+      properties:
+        verified:
+          type: boolean
+        authoritativeTier:
+          type: string
+          enum: [FREE, PRO_MONTHLY, PRO_ANNUAL, PRO_LIFETIME]
+        authoritativeStatus:
+          type: string
+          enum: [FREE, ACTIVE, GRACE_PERIOD, PAST_DUE, PAUSED, CANCELED, EXPIRED, REVOKED]
+        expiresAtMillis:
+          type: [integer, "null"]
+          format: int64
+        serverEventId:
+          type: string
+        serverTimestampMillis:
+          type: integer
+          format: int64
+        serverSignatureHex:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+        region:
+          type: string
+        message:
+          type: string
+paths:
+  /healthz:
+    get:
+      summary: Service liveness and runtime posture
+      responses:
+        "200":
+          description: Control plane is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+                  service: { type: string }
+                  region: { type: string }
+                  storageBackend: { type: string, enum: [firestore-rest, in-memory] }
+                  rtdnAuthMode: { type: string, enum: [google-oidc-jwt, static-bearer, unconfigured] }
+                  strictKeyRegistration: { type: boolean }
+                  speedTestEdgeRouting: { type: string }
+  /v1/quota/status:
+    get:
+      summary: Query remaining sliding-window quota for a device key
+      parameters:
+        - name: X-PulseNet-Key-Id
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Quota status returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  region: { type: string }
+                  remainingWindowRequests: { type: integer }
+                  maxWindowRequests: { type: integer }
+                  maxBatchRecords: { type: integer }
+                  speedTestEdgeRouting: { type: string }
+  /v1/devices/register:
+    post:
+      summary: Register a 256-bit per-device HMAC signing key
+      security:
+        - ProvisioningBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [keyId, deviceKeyBase64]
+              properties:
+                keyId:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{8,64}$'
+                deviceKeyBase64:
+                  type: string
+                  description: Base64-encoded 32-byte (256-bit) HMAC key.
+      responses:
+        "201":
+          description: Device key registered
+        "400":
+          description: Invalid keyId or non-32-byte key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "401":
+          description: Unauthorized provisioning token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "503":
+          description: Provisioning token not configured
+  /v1/sync/telemetry:
+    get:
+      summary: Fetch redacted telemetry records since a watermark timestamp
+      security:
+        - DeviceHmacHeaders: []
+      parameters:
+        - $ref: '#/components/parameters/KeyIdHeader'
+        - $ref: '#/components/parameters/TimestampHeader'
+        - $ref: '#/components/parameters/NonceHeader'
+        - $ref: '#/components/parameters/BodyShaHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+        - name: since
+          in: query
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: Synced records returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  region: { type: string }
+                  remainingWindowQuota: { type: integer }
+                  records:
+                    type: array
+                    items: { $ref: '#/components/schemas/TelemetryRecord' }
+        "401":
+          description: Missing, expired, unregistered, or invalid HMAC signature
+        "409":
+          description: Duplicate nonce replay detected
+        "429":
+          description: Per-device rate limit exceeded
+    post:
+      summary: Upload a batch of up to 50 redacted speed-test records
+      security:
+        - DeviceHmacHeaders: []
+      parameters:
+        - $ref: '#/components/parameters/KeyIdHeader'
+        - $ref: '#/components/parameters/TimestampHeader'
+        - $ref: '#/components/parameters/NonceHeader'
+        - $ref: '#/components/parameters/BodyShaHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [records]
+              properties:
+                deviceKeyId: { type: string }
+                records:
+                  type: array
+                  maxItems: 50
+                  items: { $ref: '#/components/schemas/TelemetryRecord' }
+      responses:
+        "200":
+          description: Batch ingested and deduplicated
+        "400":
+          description: Invalid payload, >50 records, or record exceeds 2048-byte complexity cap
+        "401":
+          description: Unauthorized or unregistered key
+        "409":
+          description: Duplicate nonce replay detected
+        "413":
+          description: Payload exceeds 65,536-byte limit
+        "429":
+          description: Per-device rate limit exceeded
+  /v1/billing/verify:
+    post:
+      summary: Verify authoritative Google Play subscription entitlement
+      security:
+        - DeviceHmacHeaders: []
+      parameters:
+        - $ref: '#/components/parameters/KeyIdHeader'
+        - $ref: '#/components/parameters/TimestampHeader'
+        - $ref: '#/components/parameters/NonceHeader'
+        - $ref: '#/components/parameters/BodyShaHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purchaseTokenHash]
+              properties:
+                deviceKeyId: { type: string }
+                packageName: { type: string }
+                currentTier: { type: string }
+                currentStatus: { type: string }
+                purchaseTokenHash: { type: string }
+      responses:
+        "200":
+          description: Signed authoritative entitlement decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingVerifyResponse' }
+        "401":
+          description: Unauthorized device request
+        "409":
+          description: Duplicate nonce replay detected
+        "429":
+          description: Per-device rate limit exceeded
+  /v1/billing/rtdn:
+    post:
+      summary: Ingest Google Play Real-Time Developer Notifications via Pub/Sub push
+      security:
+        - PubSubOidcJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: object
+                  required: [messageId, data]
+                  properties:
+                    messageId: { type: string }
+                    data:
+                      type: string
+                      format: byte
+                      description: Base64-encoded Play DeveloperNotification JSON containing packageName and subscriptionNotification.
+      responses:
+        "200":
+          description: RTDN processed, ignored, or deduplicated
+        "400":
+          description: Malformed Pub/Sub envelope, packageName mismatch, or unrecognized subscriptionId
+        "401":
+          description: Invalid Google OIDC JWT or push token
+        "503":
+          description: RTDN auth or JWKS lookup unavailable
