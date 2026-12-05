@@ -11,6 +11,7 @@ import com.example.domain.math.SpeedMath
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.UserSettings
+import com.example.domain.security.CustomEndpointValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
@@ -78,6 +79,7 @@ class NetworkDiagnosticsEngine(
 
         val resolved = runCatching { InetAddress.getAllByName(targetHost).toList() }
             .getOrDefault(emptyList())
+            .filter { addr -> CustomEndpointValidator.checkAddressRestriction(addr) == null }
         val ipv4Addr = resolved.firstOrNull { it is Inet4Address }
         val ipv6Addr = resolved.firstOrNull { it is Inet6Address }
 
@@ -90,7 +92,7 @@ class NetworkDiagnosticsEngine(
         val ipv4Ok = ipv4Rtt != null
         val ipv6Ok = ipv6Rtt != null
         val preference = when {
-            ipv4Ok && ipv6Ok -> if (ipv6Rtt!! <= ipv4Rtt!!) {
+            ipv4Rtt != null && ipv6Rtt != null -> if (ipv6Rtt <= ipv4Rtt) {
                 StackPreference.IPV6_PREFERRED
             } else {
                 StackPreference.IPV4_PREFERRED
@@ -158,8 +160,9 @@ class NetworkDiagnosticsEngine(
         }
 
         val fastest = probes
-            .filter { it.reachable && it.rttMs != null }
-            .minByOrNull { it.rttMs!! }
+            .mapNotNull { probe -> probe.rttMs?.takeIf { probe.reachable }?.let { probe to it } }
+            .minByOrNull { it.second }
+            ?.first
 
         MultiRegionPathResult(
             probes = probes.toList(),

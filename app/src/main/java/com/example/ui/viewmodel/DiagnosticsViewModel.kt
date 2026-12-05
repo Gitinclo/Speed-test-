@@ -11,6 +11,7 @@ import com.example.domain.diagnostics.DualStackNatResult
 import com.example.domain.diagnostics.LanWanDiagnosticResult
 import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.RegionLatencyProbe
+import com.example.domain.model.NetworkDiagnosticError
 import com.example.domain.model.SpeedTestRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -111,12 +112,9 @@ class DiagnosticsViewModel(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            val typed = NetworkDiagnosticError.fromThrowable(e, phase = "LAN/WAN isolation")
             _uiState.update {
-                it.copy(
-                    lanWan = DiagnosticModuleState.Error(
-                        e.message ?: "Unable to complete LAN/WAN isolation."
-                    )
-                )
+                it.copy(lanWan = DiagnosticModuleState.Error(typed.userMessage))
             }
         }
     }
@@ -132,12 +130,9 @@ class DiagnosticsViewModel(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            val typed = NetworkDiagnosticError.fromThrowable(e, phase = "dual-stack / NAT probe")
             _uiState.update {
-                it.copy(
-                    dualStackNat = DiagnosticModuleState.Error(
-                        e.message ?: "Unable to probe dual-stack / NAT status."
-                    )
-                )
+                it.copy(dualStackNat = DiagnosticModuleState.Error(typed.userMessage))
             }
         }
     }
@@ -163,12 +158,9 @@ class DiagnosticsViewModel(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            val typed = NetworkDiagnosticError.fromThrowable(e, phase = "multi-region latency")
             _uiState.update {
-                it.copy(
-                    multiRegion = DiagnosticModuleState.Error(
-                        e.message ?: "Unable to benchmark multi-region latency."
-                    )
-                )
+                it.copy(multiRegion = DiagnosticModuleState.Error(typed.userMessage))
             }
         }
     }

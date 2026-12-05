@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         NetworkHealthLogEntity::class,
         BillingAuditLedgerEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class PulseNetDatabase : RoomDatabase() {
@@ -100,6 +100,14 @@ abstract class PulseNetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_speed_test_records_timestampMillis` ON `speed_test_records` (`timestampMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_speed_test_records_networkType_timestampMillis` ON `speed_test_records` (`networkType`, `timestampMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_network_health_logs_timestampMillis` ON `network_health_logs` (`timestampMillis`)")
+            }
+        }
+
         @Volatile
         private var instance: PulseNetDatabase? = null
 
@@ -110,7 +118,13 @@ abstract class PulseNetDatabase : RoomDatabase() {
                     PulseNetDatabase::class.java,
                     "pulsenet_telemetry.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
                     .build()
                     .also { instance = it }
             }

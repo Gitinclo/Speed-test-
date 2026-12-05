@@ -1,11 +1,17 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.NetworkHealthLog
 
-@Entity(tableName = "network_health_logs")
+@Entity(
+    tableName = "network_health_logs",
+    indices = [
+        Index(value = ["timestampMillis"])
+    ]
+)
 data class NetworkHealthLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val timestampMillis: Long,

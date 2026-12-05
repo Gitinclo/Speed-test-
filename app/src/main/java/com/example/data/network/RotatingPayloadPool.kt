@@ -21,16 +21,12 @@ class RotatingPayloadPool(
     init {
         require(slotCount >= 2) { "slotCount must be >= 2" }
         require(slotSizeBytes >= 4096) { "slotSizeBytes must be >= 4096" }
-        val rng = seed?.let { Random(it) }
-        val secure = if (rng == null) SecureRandom() else null
-        slabs = Array(slotCount) {
-            ByteArray(slotSizeBytes).also { buf ->
-                if (rng != null) {
-                    rng.nextBytes(buf)
-                } else {
-                    secure!!.nextBytes(buf)
-                }
-            }
+        slabs = if (seed != null) {
+            val rng = Random(seed)
+            Array(slotCount) { ByteArray(slotSizeBytes).also(rng::nextBytes) }
+        } else {
+            val secure = SecureRandom()
+            Array(slotCount) { ByteArray(slotSizeBytes).also(secure::nextBytes) }
         }
     }
 

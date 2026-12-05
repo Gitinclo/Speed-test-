@@ -1,11 +1,18 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.domain.model.BufferbloatGrade
 import com.example.domain.model.SpeedTestRecord
 
-@Entity(tableName = "speed_test_records")
+@Entity(
+    tableName = "speed_test_records",
+    indices = [
+        Index(value = ["timestampMillis"]),
+        Index(value = ["networkType", "timestampMillis"])
+    ]
+)
 data class SpeedTestRecordEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val timestampMillis: Long,

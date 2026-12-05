@@ -59,13 +59,13 @@ object BottleneckAnalyzer {
         val (verdict, explanation, recommendation) = when {
             weakRssi || highGatewayRtt || slowPhy -> {
                 val reasons = buildList {
-                    if (highGatewayRtt && gatewayRttMs != null) {
+                    if (highGatewayRtt) {
                         add(String.format(Locale.US, "router hop is elevated (%.1f ms)", gatewayRttMs))
                     }
-                    if (weakRssi && env.wifiRssiDbm != null) {
+                    if (weakRssi) {
                         add("weak Wi-Fi signal (${env.wifiRssiDbm} dBm)")
                     }
-                    if (slowPhy && env.wifiLinkSpeedMbps != null) {
+                    if (slowPhy) {
                         add("low PHY link rate (${env.wifiLinkSpeedMbps} Mbps)")
                     }
                 }.joinToString(", ")
@@ -88,7 +88,7 @@ object BottleneckAnalyzer {
             }
             highWanRtt && healthyGateway -> {
                 val gwSummary = gatewayRttMs?.let { String.format(Locale.US, "%.1f ms", it) } ?: "low"
-                val wanSummary = wanRttMs?.let { String.format(Locale.US, "%.1f ms", it) } ?: "high"
+                val wanSummary = String.format(Locale.US, "%.1f ms", wanRttMs)
                 Triple(
                     BottleneckVerdict.ISP_OR_WAN,
                     "Local gateway hop is fast ($gwSummary), while WAN edge latency is high ($wanSummary).",

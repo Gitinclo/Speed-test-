@@ -4,6 +4,7 @@ import com.example.domain.math.SpeedMath
 import com.example.domain.model.EdgeMetadata
 import com.example.domain.model.HardwareTuningProfile
 import com.example.domain.model.HttpProtocolPreference
+import com.example.domain.model.MeasurementConfig
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.UserSettings
@@ -768,10 +769,10 @@ class SpeedTestEngine(
     }
 
     companion object {
-        const val DEFAULT_PARALLEL_STREAMS = 6
-        const val MAX_PARALLEL_STREAMS = 8
-        const val DEFAULT_DURATION_SECONDS = 12
-        const val DEFAULT_WARMUP_MS = 1_500L
+        const val DEFAULT_PARALLEL_STREAMS = MeasurementConfig.DEFAULT_PARALLEL_STREAMS
+        const val MAX_PARALLEL_STREAMS = MeasurementConfig.MAX_PARALLEL_STREAMS
+        const val DEFAULT_DURATION_SECONDS = MeasurementConfig.DEFAULT_DURATION_SECONDS
+        const val DEFAULT_WARMUP_MS = MeasurementConfig.DEFAULT_WARMUP_MS
 
         fun appendCacheBuster(url: String): String {
             val separator = if ('?' in url) '&' else '?'
@@ -781,21 +782,28 @@ class SpeedTestEngine(
 
         fun defaultOkHttpClient(): OkHttpClient {
             val dispatcher = Dispatcher().apply {
-                maxRequests = 64
-                maxRequestsPerHost = 16
+                maxRequests = MeasurementConfig.MAX_DISPATCHER_REQUESTS
+                maxRequestsPerHost = MeasurementConfig.MAX_REQUESTS_PER_HOST
             }
             val endpointGuard = SafePublicEndpointInterceptor()
             return OkHttpClient.Builder()
                 .dispatcher(dispatcher)
                 .dns(SafePublicEndpointDns())
+                .followSslRedirects(false)
                 .addInterceptor(endpointGuard)
                 .addNetworkInterceptor(endpointGuard)
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
-                .pingInterval(15, TimeUnit.SECONDS)
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(25, TimeUnit.SECONDS)
-                .writeTimeout(25, TimeUnit.SECONDS)
+                .connectionPool(
+                    ConnectionPool(
+                        MeasurementConfig.CONNECTION_POOL_MAX_IDLE,
+                        MeasurementConfig.CONNECTION_POOL_KEEP_ALIVE_MINUTES,
+                        TimeUnit.MINUTES
+                    )
+                )
+                .pingInterval(MeasurementConfig.HTTP2_PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
+                .connectTimeout(MeasurementConfig.CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(MeasurementConfig.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .writeTimeout(MeasurementConfig.WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(false)
                 .build()
         }

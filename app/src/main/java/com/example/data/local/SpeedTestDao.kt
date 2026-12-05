@@ -11,6 +11,9 @@ interface SpeedTestDao {
     @Query("SELECT * FROM speed_test_records ORDER BY timestampMillis DESC")
     fun observeAll(): Flow<List<SpeedTestRecordEntity>>
 
+    @Query("SELECT * FROM speed_test_records ORDER BY timestampMillis DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 250): Flow<List<SpeedTestRecordEntity>>
+
     @Query("SELECT * FROM speed_test_records ORDER BY timestampMillis DESC LIMIT 1")
     fun observeLatest(): Flow<SpeedTestRecordEntity?>
 

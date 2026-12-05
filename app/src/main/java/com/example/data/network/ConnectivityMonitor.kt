@@ -220,7 +220,8 @@ class ConnectivityMonitor(private val context: Context) {
         }?.gateway?.hostAddress
 
         val anyDefault = defaultIpv4 ?: linkProps.routes.firstOrNull { route ->
-            route.isDefaultRoute && route.gateway != null && !route.gateway!!.isAnyLocalAddress
+            val gw = route.gateway
+            route.isDefaultRoute && gw != null && !gw.isAnyLocalAddress
         }?.gateway?.hostAddress
 
         return anyDefault?.substringBefore('%')

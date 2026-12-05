@@ -1,6 +1,7 @@
 package com.example.domain.security
 
 import okhttp3.Dns
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -271,6 +272,33 @@ object CustomEndpointValidator {
         return null
     }
 
+    /**
+     * Validates an HTTP 3xx redirect target against [origin], strictly rejecting:
+     * 1. HTTPS -> HTTP scheme downgrades
+     * 2. Cross-host redirects (different host than [origin])
+     * 3. Any non-public IP, unsafe scheme, or embedded credential target
+     */
+    fun validateRedirectTarget(origin: HttpUrl, locationHeader: String): EndpointValidationResult {
+        val trimmed = locationHeader.trim()
+        if (trimmed.isEmpty()) {
+            return EndpointValidationResult.Rejected("Redirect response contained an empty Location header.")
+        }
+        val resolved = origin.resolve(trimmed) ?: trimmed.toHttpUrlOrNull()
+            ?: return EndpointValidationResult.Rejected("Redirect target is not a valid HTTP/HTTPS URL.")
+
+        if (origin.isHttps && !resolved.isHttps) {
+            return EndpointValidationResult.Rejected(
+                "HTTPS-to-HTTP redirect downgrade to ${resolved.host} is blocked."
+            )
+        }
+        if (!resolved.host.equals(origin.host, ignoreCase = true)) {
+            return EndpointValidationResult.Rejected(
+                "Cross-host redirect from ${origin.host} to ${resolved.host} is blocked."
+            )
+        }
+        return validateUrl(resolved.toString())
+    }
+
     private fun parseIpv6LiteralBytes(raw: String): ByteArray? {
         val halves = raw.split("::")
         if (halves.size > 2) return null
@@ -347,7 +375,8 @@ class SafePublicEndpointDns(
 
 /**
  * OkHttp [Interceptor] that enforces public-only URL validation on every outgoing request
- * and inspects any HTTP 3xx `Location` redirect header before following redirects.
+ * and inspects any HTTP 3xx `Location` redirect header before following redirects, blocking
+ * HTTPS-to-HTTP downgrades, cross-host redirects, and non-public IP targets.
  */
 class SafePublicEndpointInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -374,10 +403,7 @@ class SafePublicEndpointInterceptor : Interceptor {
         if (response.isRedirect) {
             val location = response.header("Location")
             if (!location.isNullOrBlank()) {
-                val resolvedTarget = request.url.resolve(location)
-                    ?: location.toHttpUrlOrNull()
-                val targetStr = resolvedTarget?.toString() ?: location
-                when (val redirectCheck = CustomEndpointValidator.validateUrl(targetStr)) {
+                when (val redirectCheck = CustomEndpointValidator.validateRedirectTarget(request.url, location)) {
                     is EndpointValidationResult.Rejected -> {
                         response.close()
                         throw IOException("Blocked unsafe redirect target: ${redirectCheck.reason}")

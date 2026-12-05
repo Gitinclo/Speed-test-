@@ -1,0 +1,57 @@
+﻿Below is a 7-Domain Full Audit & Remediation Specification for [https://github.com/Gitinclo/Speed-test-](https://github.com/Gitinclo/Speed-test-) (PulseNet), formatted specifically for an AI coding agent to execute step by step with strict guardrails and verification gates.
+AI Coding Agent Execution Spec: Full 7-Domain Audit & Hardening (Gitinclo/Speed-test-)
+1. Mission & Operating Guardrails
+You are auditing and hardening [https://github.com/Gitinclo/Speed-test-](https://github.com/Gitinclo/Speed-test-) (PulseNet network-measurement & diagnostics platform, baseline commit df082968d1a91c22983f41caa60fe7504e2a8a6).
+Non-Negotiable Agent Rules
+* Inspect before editing: Map the actual directory tree, Gradle/build configs, tests, and active modules before changing code. Never guess file paths, symbol names, or build tasks.
+* Preserve working behavior: Do not delete existing features, screens, or diagnostic flows unless replacing a broken/insecure stub with a verified implementation.
+* No placeholders or mock shortcuts: Never leave TODOs, hardcoded secrets, silent catch {} blocks, or fake entitlement bypasses in production code paths.
+* Deterministic verification: Run real build, lint, unit, and migration/instrumented checks after each phase. Report exact commands run and pass/fail outcomes.
+* Small, reviewable commits/diffs: Group changes cleanly by audit domain or phase; keep changes strictly scoped to the task.
+2. Seven-Domain Audit Checklist & Remediation Targets
+Audit the repository across all seven domains below, record findings (PASS / WARN / FAIL + exact file/line reference), and apply fixes in priority order:
+Domain A: Architecture
+* Module & layer boundaries: Audit separation between UI (Compose/web views), state/viewmodels, measurement engine, persistence (Room v1–v5 migrations), subscription/entitlement modules (SubscriptionStateMachine, SubscriptionRepository, SubscriptionPaywallScreen), and reporting/export (IspEvidenceReportExporter).
+* State & concurrency: Verify SubscriptionStateMachine and measurement runners handle cancellation, retries, configuration changes, and race conditions deterministically without leaking coroutines, sockets, or network callbacks.
+* Dependency & entitlement flow: Ensure UI layers never directly mutate subscription state or construct raw network clients; enforce single sources of truth through repositories/state machines and backend/billing verification where applicable.
+Domain B: Code Quality
+* Dead code, duplication, and complexity: Flag oversized classes/functions, duplicate HTTP/network or billing logic, unused imports/resources, and ad-hoc error strings.
+* Type safety & nullability: Eliminate unsafe casts (as), force-unwraps (!!), raw types, and ambiguous status codes/magic numbers.
+* Error handling & observability: Ensure network, parsing, database, and billing failures surface typed errors/states with structured diagnostic logging rather than swallowed exceptions.
+Domain C: Security
+* Network & transport hardening: Audit OkHttp clients for cleartext traffic restrictions, TLS configuration, redirect loop/SSRF/host validation, and DNS resolution edge cases.
+* Secrets, storage, and PII/export redaction: Scan for hardcoded API keys, tokens, signing configs, or sensitive identifiers in code, logs, SharedPreferences/DataStore, and IspEvidenceReportExporter outputs (redact sensitive IP/location/account metadata as required).
+* Entitlement & billing integrity: Verify local/test entitlement overrides cannot be triggered or spoofed in release builds, and align Google Play Billing + Firebase cloud sync state transitions with server/authoritative checks.
+Domain D: Testing
+* Unit & state-machine tests: Add/fix deterministic tests for SubscriptionStateMachine, SubscriptionRepository, redirect/DNS validators, IspEvidenceReportExporter redaction, and measurement calculation/edge cases.
+* Database migration tests: Verify Room migrations across versions (v1 through v5) using MigrationTestHelper (or equivalent DB migration tests), checking schema integrity and data preservation.
+* UI & integration tests: Cover critical user flows (measurement run, paywall/entitlement gating, export generation) and ensure tests are repeatable without flaky live-internet dependencies (use local/mock servers and fake clocks/dispatchers).
+Domain E: Performance
+* Network measurement accuracy & overhead: Audit buffer sizing, connection reuse, thread dispatchers, warmup/measurement windows, and timer precision so app overhead does not distort throughput/latency/jitter readings.
+* Memory, battery & frame stability: Check for unbounded buffers/collections, bitmap/state recomposition churn, wake/network lock leaks, and heavy work on the main thread.
+* Database & I/O efficiency: Ensure Room queries/writes run off the main thread with proper indices and batching where large test histories are stored or exported.
+Domain F: Deployment
+* Build variants & release hardening: Audit build.gradle(.kts) / AndroidManifest.xml (and web build scripts) for debuggable, cleartext flags, minifyEnabled / R8 shrinker rules, ProGuard keep rules (for OkHttp, Room, serialization, billing, reflection), and signing config hygiene.
+* CI/CD pipeline & quality gates: Verify GitHub Actions / CI workflows run static analysis/lint, unit tests, and build checks on pull requests/pushes, failing fast on regressions.
+* Release readiness & rollback safety: Document environment/config requirements, feature flags/kill switches, and database/schema migration safety before release tagging.
+Domain G: Documentation
+* Accuracy vs. reality: Reconcile README.md and docs against actual code in Gitinclo/Speed-test-—clearly separating implemented features from planned/experimental specs.
+* Developer & operator runbooks: Provide clear setup instructions, build/test commands, architecture overview, migration notes, and troubleshooting steps for contributors and coding agents.
+* Audit & change log: Produce a structured AUDIT_REPORT.md summarizing findings by severity (P0 blocker, P1 high, P2 medium/low), exact files touched, remaining risks, and verification results.
+3. Execution Workflow for the Coding Agent
+Execute in four phases. Do not move to the next phase until the current phase's gate passes:
+1. Phase 1 — Recon & Baseline Audit (AUDIT_REPORT.md)
+   * Inventory the repo structure, build files, key modules, and test suites.
+   * Evaluate all 7 domains (Architecture, Code Quality, Security, Testing, Performance, Deployment, Documentation) and write AUDIT_REPORT.md with severity ratings and concrete evidence.
+2. Phase 2 — P0 Security, Build & Data Integrity Fixes
+   * Fix critical vulnerabilities, OkHttp redirect/DNS/TLS issues, export redaction leaks, release/R8/manifest misconfigurations, and Room v1–v5 migration bugs.
+3. Phase 3 — P1 Architecture, Code Quality, Performance & Test Coverage
+   * Refactor fragile state/repository boundaries, clean up error handling/code quality issues, optimize hot paths/allocations, and add unit, migration, and component tests.
+4. Phase 4 — Documentation Sync & Final Verification
+   * Update README.md and docs to reflect true implemented vs. planned capabilities, complete AUDIT_REPORT.md with post-fix status, and run the full build + test suite.
+4. Required Output Format After Execution
+When reporting back after running the audit and fixes, structure your response with:
+1. Executive Summary & Risk Score (before/after assessment across the 7 domains).
+2. Findings by Domain (A–G) (each item tagged [P0|P1|P2], file path, issue, and fix applied).
+3. Verification Log (exact commands executed and pass/fail status).
+4. Remaining Risks & Follow-Ups (anything requiring external credentials, Play Console/Firebase setup, or manual device/network lab verification).

@@ -25,6 +25,7 @@ import com.example.data.subscription.SubscriptionRepository
 import com.example.domain.model.BufferbloatGrade
 import com.example.domain.model.HardwareTuningProfile
 import com.example.domain.model.HttpProtocolPreference
+import com.example.domain.model.NetworkDiagnosticError
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
@@ -39,9 +40,11 @@ import com.example.domain.subscription.SubscriptionTier
 import com.example.ui.screens.SubscriptionPaywallScreen
 import com.example.ui.theme.PulseNetTheme
 import com.example.ui.viewmodel.SubscriptionUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -63,6 +66,8 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -250,6 +255,39 @@ class PulseNetHardeningAndMigrationTest {
         }
     }
 
+    @Test
+    fun `room migrates v5 database cleanly to v6 creating history and health-log timestamp indices`() = runBlocking {
+        val dbV5 = "test_mig_v5_v6_${UUID.randomUUID()}.db"
+        createLegacyDatabase(dbV5, version = 5) { db ->
+            createV1SpeedTestTable(db)
+            PulseNetDatabase.MIGRATION_1_2.migrate(db)
+            PulseNetDatabase.MIGRATION_2_3.migrate(db)
+            PulseNetDatabase.MIGRATION_3_4.migrate(db)
+            PulseNetDatabase.MIGRATION_4_5.migrate(db)
+        }
+        val migratedV6 = openMigratedV5Database(dbV5)
+        try {
+            // Trigger database open & verify all 3 v6 indices exist in sqlite_master
+            assertEquals(0, migratedV6.speedTestDao().observeRecent(10).first().size)
+            val indexNames = mutableSetOf<String>()
+            migratedV6.openHelper.readableDatabase.query(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    indexNames += cursor.getString(0)
+                }
+            }
+            assertTrue(indexNames.contains("index_speed_test_records_timestampMillis"))
+            assertTrue(indexNames.contains("index_speed_test_records_networkType_timestampMillis"))
+            assertTrue(indexNames.contains("index_network_health_logs_timestampMillis"))
+            assertTrue(indexNames.contains("index_billing_audit_ledger_timestampMillis"))
+            assertTrue(indexNames.contains("index_billing_audit_ledger_idempotencyKey"))
+        } finally {
+            migratedV6.close()
+            context.deleteDatabase(dbV5)
+        }
+    }
+
     // =========================================================================
     // 2. Custom Endpoint SSRF, DNS Rebinding & Redirect Blocking
     // =========================================================================
@@ -332,6 +370,54 @@ class PulseNetHardeningAndMigrationTest {
             assertTrue(e.message.orEmpty().contains("Blocked unsafe redirect target", ignoreCase = true))
         }
         assertTrue("Expected SafePublicEndpointInterceptor to block unsafe redirect", threw)
+    }
+
+    @Test
+    fun `redirect guard blocks HTTPS-to-HTTP downgrade and cross-host redirects while allowing same-host path`() {
+        val origin = "https://speed.example.com/ping".toHttpUrl()
+
+        val downgrade = CustomEndpointValidator.validateRedirectTarget(
+            origin = origin,
+            locationHeader = "http://speed.example.com/ping"
+        )
+        assertTrue(downgrade is EndpointValidationResult.Rejected)
+        assertTrue((downgrade as EndpointValidationResult.Rejected).reason.contains("downgrade", ignoreCase = true))
+
+        val crossHost = CustomEndpointValidator.validateRedirectTarget(
+            origin = origin,
+            locationHeader = "https://attacker.example.org/ping"
+        )
+        assertTrue(crossHost is EndpointValidationResult.Rejected)
+        assertTrue((crossHost as EndpointValidationResult.Rejected).reason.contains("Cross-host", ignoreCase = true))
+
+        val sameHostRelative = CustomEndpointValidator.validateRedirectTarget(
+            origin = origin,
+            locationHeader = "/v2/ping"
+        )
+        assertTrue(sameHostRelative is EndpointValidationResult.Allowed)
+
+        // Verify OkHttp default client explicitly disables automatic SSL redirects
+        val defaultClient = SpeedTestEngine.defaultOkHttpClient()
+        assertFalse(defaultClient.followSslRedirects)
+    }
+
+    @Test
+    fun `NetworkDiagnosticError maps transport exceptions cleanly to typed domain errors`() {
+        val timeout = NetworkDiagnosticError.fromThrowable(SocketTimeoutException("read timed out"), "download")
+        assertTrue(timeout is NetworkDiagnosticError.Timeout)
+        assertEquals("NET_TIMEOUT", timeout.code)
+
+        val blocked = NetworkDiagnosticError.fromThrowable(IOException("Blocked unsafe redirect target: Cross-host"))
+        assertTrue(blocked is NetworkDiagnosticError.BlockedEndpoint)
+        assertEquals("NET_ENDPOINT_BLOCKED", blocked.code)
+
+        val unknownHost = NetworkDiagnosticError.fromThrowable(UnknownHostException("no dns"))
+        assertTrue(unknownHost is NetworkDiagnosticError.ProbeFailed)
+        assertEquals("NET_PROBE_FAILED", unknownHost.code)
+
+        val cancelled = NetworkDiagnosticError.fromThrowable(CancellationException("cancelled"))
+        assertTrue(cancelled is NetworkDiagnosticError.Cancelled)
+        assertEquals("NET_CANCELLED", cancelled.code)
     }
 
     // =========================================================================
@@ -594,7 +680,8 @@ class PulseNetHardeningAndMigrationTest {
                 PulseNetDatabase.MIGRATION_1_2,
                 PulseNetDatabase.MIGRATION_2_3,
                 PulseNetDatabase.MIGRATION_3_4,
-                PulseNetDatabase.MIGRATION_4_5
+                PulseNetDatabase.MIGRATION_4_5,
+                PulseNetDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()

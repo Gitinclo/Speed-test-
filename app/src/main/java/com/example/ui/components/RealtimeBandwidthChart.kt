@@ -325,7 +325,8 @@ fun RealtimeBandwidthChart(
                             val plotW = (size.width - leftPx - rightPadDp.toPx()).coerceAtLeast(1f)
                             val frac = ((offset.x - leftPx) / plotW).coerceIn(0f, 1f)
                             // Tap near the same position dismisses the crosshair; otherwise snaps
-                            scrubFraction = if (scrubFraction != null && abs(scrubFraction!! - frac) < 0.05f) {
+                            val currentScrub = scrubFraction
+                            scrubFraction = if (currentScrub != null && abs(currentScrub - frac) < 0.05f) {
                                 null
                             } else {
                                 frac
@@ -471,8 +472,9 @@ fun RealtimeBandwidthChart(
                 }
 
                 // 6. Interactive crosshair & snapped series points
-                if (scrubFraction != null && hasAnyData) {
-                    val scrubX = leftPx + scrubFraction!!.coerceIn(0f, 1f) * plotWidth
+                val activeScrub = scrubFraction
+                if (activeScrub != null && hasAnyData) {
+                    val scrubX = leftPx + activeScrub.coerceIn(0f, 1f) * plotWidth
                     drawLine(
                         color = InkPrimary.copy(alpha = 0.6f),
                         start = Offset(scrubX, topPx),
