@@ -137,13 +137,37 @@ export class SlidingWindowRateLimiter {
   }
 }
 
+const KEY_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+export function isValidDeviceKeyId(keyId) {
+  return typeof keyId === "string" && KEY_ID_RE.test(keyId.trim());
+}
+
+/**
+ * Decodes a base64-encoded 256-bit (32-byte) per-device HMAC key.
+ */
+export function parseDeviceKeyBase64(rawBase64) {
+  if (typeof rawBase64 !== "string" || rawBase64.trim().length === 0) {
+    return null;
+  }
+  const normalized = rawBase64.trim();
+  if (!/^[A-Za-z0-9+/=]+$/.test(normalized)) {
+    return null;
+  }
+  const decoded = Buffer.from(normalized, "base64");
+  if (decoded.length !== 32) {
+    return null;
+  }
+  return decoded;
+}
+
 /**
  * Validates signed device headers (`X-PulseNet-Key-Id`, `X-PulseNet-Timestamp`,
  * `X-PulseNet-Nonce`, `X-PulseNet-Body-Sha256`, `X-PulseNet-Signature`) with replay protection.
  *
- * When a device's shared HMAC key is registered (or optional shared key is provided), verifies
- * constant-time HMAC-SHA256; otherwise verifies header structure, body SHA-256 digest,
- * replay window, and nonce uniqueness for zero-secret-in-APK per-install device fingerprints.
+ * When `requireRegisteredDeviceKeys` is true (default), rejects unregistered `keyId` values with
+ * HTTP 401 and requires a valid constant-time HMAC-SHA256 signature verified against the
+ * server-side registered 256-bit key.
  */
 export function verifySignedDeviceHeaders({
   headers,
@@ -152,6 +176,7 @@ export function verifySignedDeviceHeaders({
   rawBody,
   seenNonces,
   registeredDeviceKeyBytes = null,
+  requireRegisteredDeviceKeys = true,
   replayWindowMs = 300_000,
   nowMs = Date.now()
 }) {
@@ -161,7 +186,7 @@ export function verifySignedDeviceHeaders({
   const bodyShaHeader = String(headers["x-pulsenet-body-sha256"] ?? "").trim().toLowerCase();
   const signature = String(headers["x-pulsenet-signature"] ?? "").trim().toLowerCase();
 
-  if (!keyId || keyId.length < 8 || keyId.length > 64) {
+  if (!isValidDeviceKeyId(keyId)) {
     return { ok: false, status: 401, reason: "Missing or malformed X-PulseNet-Key-Id header." };
   }
   const timestampMs = Number(tsRaw);
@@ -171,16 +196,15 @@ export function verifySignedDeviceHeaders({
   if (!nonce || nonce.length < 8 || nonce.length > 128) {
     return { ok: false, status: 401, reason: "Missing or invalid X-PulseNet-Nonce header." };
   }
-  const nonceKey = `${keyId}:${nonce}`;
-  if (seenNonces.has(nonceKey)) {
-    return { ok: false, status: 409, reason: "Duplicate nonce replay detected." };
-  }
   const actualBodySha = sha256Hex(rawBody);
   if (!constantTimeEqualHex(actualBodySha, bodyShaHeader)) {
     return { ok: false, status: 401, reason: "Request body SHA-256 mismatch." };
   }
   if (!/^[a-f0-9]{64}$/.test(signature)) {
     return { ok: false, status: 401, reason: "Malformed HMAC-SHA256 signature header." };
+  }
+  if (requireRegisteredDeviceKeys && !registeredDeviceKeyBytes) {
+    return { ok: false, status: 401, reason: "Device keyId is not registered on the control plane." };
   }
   if (registeredDeviceKeyBytes) {
     const canonical = `${method}|${path}|${timestampMs}|${nonce}|${actualBodySha}`;
@@ -189,6 +213,10 @@ export function verifySignedDeviceHeaders({
     if (!constantTimeEqualHex(expectedSig, signature)) {
       return { ok: false, status: 401, reason: "HMAC-SHA256 signature verification failed." };
     }
+  }
+  const nonceKey = `${keyId}:${nonce}`;
+  if (seenNonces.has(nonceKey)) {
+    return { ok: false, status: 409, reason: "Duplicate nonce replay detected." };
   }
 
   seenNonces.set(nonceKey, nowMs);

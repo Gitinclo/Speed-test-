@@ -249,6 +249,11 @@ class CloudSyncViewModel(
                             bytesReceived = result.bytesReceived,
                             serverRegion = resp.region
                         )
+                        if (resp.verified && !CloudControlPlaneClient.isValidServerSignatureHex(resp.serverSignatureHex)) {
+                            transientStatus.value = CloudSyncStatus.ERROR
+                            transientBanner.value = "Rejected billing verification: malformed server signature." to true
+                            return@launch
+                        }
                         if (resp.verified && resp.serverEventId.isNotBlank()) {
                             applyVerifiedServerEntitlement(resp.authoritativeTier, resp.authoritativeStatus, resp.expiresAtMillis, resp.serverEventId, resp.serverTimestampMillis)
                         }

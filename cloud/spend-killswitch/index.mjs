@@ -3,15 +3,16 @@ import {
   evaluateKillSwitch,
   parseBudgetNotification
 } from "./lib/killswitch.mjs";
+import { FirestoreRestAlertHistoryStore } from "./lib/firestoreStore.mjs";
 
 const METADATA_TOKEN_URL =
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 const CLOUD_BILLING_API_BASE = "https://cloudbilling.googleapis.com/v1";
 
-const alertHistoryStore = new InMemoryAlertHistoryStore();
+const fallbackInMemoryStore = new InMemoryAlertHistoryStore();
 
-async function getAccessTokenFromMetadataServer() {
-  const response = await fetch(METADATA_TOKEN_URL, {
+export async function getAccessTokenFromMetadataServer(fetchImpl = globalThis.fetch) {
+  const response = await fetchImpl(METADATA_TOKEN_URL, {
     headers: { "Metadata-Flavor": "Google" }
   });
   if (!response.ok) {
@@ -22,6 +23,26 @@ async function getAccessTokenFromMetadataServer() {
     throw new Error("GCP metadata server returned no access_token.");
   }
   return data.access_token;
+}
+
+export function createAlertHistoryStore({
+  projectId,
+  firestoreCollection = process.env.FIRESTORE_COLLECTION ?? "",
+  firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID ?? "(default)",
+  tokenProvider = getAccessTokenFromMetadataServer,
+  fetchImpl = globalThis.fetch
+} = {}) {
+  const collection = String(firestoreCollection ?? "").trim();
+  if (collection && projectId) {
+    return new FirestoreRestAlertHistoryStore({
+      projectId,
+      collection,
+      databaseId: firestoreDatabaseId,
+      tokenProvider,
+      fetchImpl
+    });
+  }
+  return fallbackInMemoryStore;
 }
 
 function createGcpCloudBillingClient() {
@@ -63,6 +84,8 @@ function createGcpCloudBillingClient() {
  * - GCP_PROJECT_ID: Target project ID to unlink when armed.
  * - KILL_SWITCH_ARMED: Set to "true" ONLY on sandbox/non-critical projects to execute billing unlink.
  * - VELOCITY_WINDOW_SECONDS: Optional (default 600s) for rapid spend-avalanche detection.
+ * - FIRESTORE_COLLECTION: Optional Firestore collection (e.g. `pulsenet_killswitch_state`) for
+ *   cold-start-resilient spend-avalanche velocity tracking.
  */
 export async function stopBilling(cloudEvent) {
   const message = cloudEvent?.data?.message ?? cloudEvent;
@@ -70,6 +93,7 @@ export async function stopBilling(cloudEvent) {
   const projectId = process.env.GCP_PROJECT_ID ?? "";
   const armed = process.env.KILL_SWITCH_ARMED === "true";
   const velocityWindowSeconds = Number(process.env.VELOCITY_WINDOW_SECONDS ?? 600);
+  const alertHistoryStore = createAlertHistoryStore({ projectId });
 
   const outcome = await evaluateKillSwitch({
     notification,

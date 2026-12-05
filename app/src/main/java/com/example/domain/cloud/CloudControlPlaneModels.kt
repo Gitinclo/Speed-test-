@@ -263,6 +263,12 @@ data class TelemetrySyncBatchResponse(
 )
 
 @Serializable
+data class TelemetrySyncFetchResponse(
+    val region: String = CloudSyncPreferences.DEFAULT_GCP_REGION,
+    val records: List<RedactedSyncRecord> = emptyList()
+)
+
+@Serializable
 data class BillingVerifyRequest(
     val deviceKeyId: String,
     val clientTimestampMillis: Long,

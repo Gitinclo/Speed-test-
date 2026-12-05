@@ -27,8 +27,31 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify zero Kotlin !! force-unwraps in production sources
+        run: |
+          if grep -rn '!!' app/src/main/java; then
+            echo "Error: Kotlin !! force-unwrap detected in app/src/main/java"
+            exit 1
+          fi
+
+      - name: Check Cloud Control Plane & Spend Kill-Switch syntax (Node 20)
+        run: |
+          node --check \
+            cloud/control-plane/server.mjs \
+            cloud/control-plane/lib/*.mjs \
+            cloud/spend-killswitch/index.mjs \
+            cloud/spend-killswitch/lib/*.mjs
+
+      - name: Run Cloud Control Plane & Spend Kill-Switch tests
+        run: node --test cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs
 
       - name: Materialize debug keystore for CI builds
         run: |
@@ -36,7 +59,7 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore
           fi
 
-      - name: Run JVM & Robolectric unit tests (including Room v1->v5 migrations)
+      - name: Run JVM & Robolectric unit tests (including Room v1->v6 migrations)
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Run Android Lint (Debug)

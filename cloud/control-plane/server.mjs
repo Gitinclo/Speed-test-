@@ -5,6 +5,8 @@ import {
   SlidingWindowRateLimiter,
   constantTimeEqualHex,
   hmacSha256Hex,
+  isValidDeviceKeyId,
+  parseDeviceKeyBase64,
   sha256Hex,
   verifySignedDeviceHeaders
 } from "./lib/security.mjs";
@@ -23,6 +25,12 @@ export function createControlPlaneServer(options = {}) {
     process.env.PULSENET_BILLING_SIGNING_SECRET ??
     crypto.randomBytes(32).toString("hex");
   const rtdnWebhookToken = options.rtdnWebhookToken ?? process.env.PLAY_RTDN_WEBHOOK_TOKEN ?? "";
+  const deviceProvisionToken =
+    options.deviceProvisionToken ?? process.env.PULSENET_DEVICE_PROVISION_TOKEN ?? "";
+  const requireRegisteredDeviceKeys =
+    options.requireRegisteredDeviceKeys !== undefined
+      ? Boolean(options.requireRegisteredDeviceKeys)
+      : (process.env.PULSENET_REQUIRE_REGISTERED_KEYS ?? "true").toLowerCase() !== "false";
   const registeredDeviceKeys = options.registeredDeviceKeys ?? new Map();
   const store = options.store ?? new ControlPlaneStore();
   const rateLimiter = options.rateLimiter ?? new SlidingWindowRateLimiter({
@@ -43,6 +51,7 @@ export function createControlPlaneServer(options = {}) {
           status: "ok",
           service: "pulsenet-control-plane",
           region,
+          strictKeyRegistration: requireRegisteredDeviceKeys,
           speedTestEdgeRouting: "Cloudflare Edge ($0 Origin Egress)"
         });
       }
@@ -59,17 +68,78 @@ export function createControlPlaneServer(options = {}) {
         });
       }
 
-      if (method === "GET" && path === "/v1/sync/telemetry") {
-        const keyId = String(req.headers["x-pulsenet-key-id"] ?? "").trim();
-        if (!keyId || keyId.length < 8) {
-          return sendJson(res, 401, { error: "Missing X-PulseNet-Key-Id header." });
+      if (method === "POST" && path === "/v1/devices/register") {
+        if (!deviceProvisionToken) {
+          return sendJson(res, 503, { error: "Device provisioning token is not configured on the server." });
         }
+        const authHeader = String(req.headers["authorization"] ?? "");
+        const presentedToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+        if (!constantTimeEqualHex(sha256Hex(presentedToken), sha256Hex(deviceProvisionToken))) {
+          return sendJson(res, 401, { error: "Unauthorized device provisioning token." });
+        }
+
+        const rawBody = await readBodyWithLimit(req, maxBodyBytes);
+        if (rawBody === null) {
+          return sendJson(res, 413, { error: `Payload exceeds maximum size of ${maxBodyBytes} bytes.` });
+        }
+        let body;
+        try {
+          body = JSON.parse(rawBody);
+        } catch {
+          return sendJson(res, 400, { error: "Invalid JSON request body." });
+        }
+
+        const keyId = String(body.keyId ?? "").trim();
+        if (!isValidDeviceKeyId(keyId)) {
+          return sendJson(res, 400, { error: "Malformed keyId (expected 8-64 alphanumeric/hyphen/underscore chars)." });
+        }
+        const keyBytes = parseDeviceKeyBase64(body.deviceKeyBase64);
+        if (!keyBytes) {
+          return sendJson(res, 400, { error: "Invalid deviceKeyBase64 (expected base64-encoded 32-byte key)." });
+        }
+
+        registeredDeviceKeys.set(keyId, keyBytes);
+        return sendJson(res, 201, {
+          registered: true,
+          keyId,
+          keyLengthBytes: keyBytes.length,
+          region: `${region} (Mumbai)`
+        });
+      }
+
+      if (method === "GET" && path === "/v1/sync/telemetry") {
+        const keyIdHeader = String(req.headers["x-pulsenet-key-id"] ?? "").trim();
+        const quota = rateLimiter.consume(keyIdHeader || "unknown", nowProvider());
+        if (!quota.allowed) {
+          res.setHeader("Retry-After", String(quota.retryAfterSeconds));
+          return sendJson(res, 429, {
+            error: "Per-device control-plane rate limit exceeded.",
+            retryAfterSeconds: quota.retryAfterSeconds
+          });
+        }
+
+        const auth = verifySignedDeviceHeaders({
+          headers: req.headers,
+          method,
+          path,
+          rawBody: "",
+          seenNonces,
+          registeredDeviceKeyBytes: registeredDeviceKeys.get(keyIdHeader) ?? null,
+          requireRegisteredDeviceKeys,
+          replayWindowMs,
+          nowMs: nowProvider()
+        });
+        if (!auth.ok) {
+          return sendJson(res, auth.status, { error: auth.reason });
+        }
+
         const since = Number(reqUrl.searchParams.get("since") ?? "0") || 0;
         const limit = Number(reqUrl.searchParams.get("limit") ?? "50") || 50;
-        const records = store.queryTelemetrySince(keyId, since, limit);
+        const records = store.queryTelemetrySince(auth.keyId, since, limit);
         return sendJson(res, 200, {
           region: `${region} (Mumbai)`,
-          records
+          records,
+          remainingWindowQuota: quota.remaining
         });
       }
 
@@ -96,6 +166,7 @@ export function createControlPlaneServer(options = {}) {
           rawBody,
           seenNonces,
           registeredDeviceKeyBytes: registeredDeviceKeys.get(keyIdHeader) ?? null,
+          requireRegisteredDeviceKeys,
           replayWindowMs,
           nowMs: nowProvider()
         });
@@ -210,7 +281,14 @@ export function createControlPlaneServer(options = {}) {
     }
   });
 
-  return { server, store, rateLimiter, billingSigningSecret };
+  return {
+    server,
+    store,
+    rateLimiter,
+    billingSigningSecret,
+    registeredDeviceKeys,
+    requireRegisteredDeviceKeys
+  };
 }
 
 function readBodyWithLimit(req, maxBytes) {

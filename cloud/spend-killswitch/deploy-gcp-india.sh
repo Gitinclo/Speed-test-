@@ -14,6 +14,7 @@ GCP_REGION="${GCP_REGION:-asia-south1}"
 MONTHLY_BUDGET_INR="${MONTHLY_BUDGET_INR:-5000}"
 BUDGET_TOPIC="${BUDGET_TOPIC:-pulsenet-billing-alerts}"
 KILL_SWITCH_ARMED="${KILL_SWITCH_ARMED:-false}"
+FIRESTORE_COLLECTION="${FIRESTORE_COLLECTION:-pulsenet_killswitch_state}"
 
 echo "==> 1. Enabling required APIs in ${GCP_PROJECT_ID} (${GCP_REGION})..."
 gcloud services enable \
@@ -23,6 +24,7 @@ gcloud services enable \
   cloudbilling.googleapis.com \
   billingbudgets.googleapis.com \
   secretmanager.googleapis.com \
+  firestore.googleapis.com \
   --project="${GCP_PROJECT_ID}"
 
 echo "==> 2. Creating Pub/Sub topic for Cloud Billing budget alerts..."
@@ -38,7 +40,7 @@ gcloud run deploy pulsenet-control-plane \
   --max-instances=3 \
   --memory=256Mi \
   --cpu=1 \
-  --set-env-vars="GCP_REGION=${GCP_REGION},PULSENET_MAX_WINDOW_REQUESTS=120,PULSENET_WINDOW_SECONDS=86400"
+  --set-env-vars="GCP_REGION=${GCP_REGION},PULSENET_REQUIRE_REGISTERED_KEYS=true,PULSENET_MAX_WINDOW_REQUESTS=120,PULSENET_WINDOW_SECONDS=86400"
 
 echo "==> 4. Deploying Spend Kill-Switch Cloud Run Function (KILL_SWITCH_ARMED=${KILL_SWITCH_ARMED})..."
 gcloud functions deploy pulsenet-stop-billing \
@@ -49,7 +51,7 @@ gcloud functions deploy pulsenet-stop-billing \
   --source="./cloud/spend-killswitch" \
   --entry-point="stopBilling" \
   --trigger-topic="${BUDGET_TOPIC}" \
-  --set-env-vars="GCP_PROJECT_ID=${GCP_PROJECT_ID},KILL_SWITCH_ARMED=${KILL_SWITCH_ARMED},VELOCITY_WINDOW_SECONDS=600"
+  --set-env-vars="GCP_PROJECT_ID=${GCP_PROJECT_ID},KILL_SWITCH_ARMED=${KILL_SWITCH_ARMED},VELOCITY_WINDOW_SECONDS=600,FIRESTORE_COLLECTION=${FIRESTORE_COLLECTION}"
 
 echo "==> 5. Creating INR Monthly Budget (${MONTHLY_BUDGET_INR} INR) with 50%, 80%, 100% alerts..."
 gcloud billing budgets create \
@@ -63,6 +65,6 @@ gcloud billing budgets create \
   --notifications-rule-pubsub-topic="projects/${GCP_PROJECT_ID}/topics/${BUDGET_TOPIC}"
 
 echo "==> Done! Remember to:"
-echo "  1. Bind PULSENET_BILLING_SIGNING_SECRET and PLAY_RTDN_WEBHOOK_TOKEN via GCP Secret Manager."
-echo "  2. Grant the kill-switch service account roles/billing.admin & roles/billing.projectManager ONLY when arming KILL_SWITCH_ARMED=true."
+echo "  1. Bind PULSENET_BILLING_SIGNING_SECRET, PLAY_RTDN_WEBHOOK_TOKEN, and PULSENET_DEVICE_PROVISION_TOKEN via GCP Secret Manager."
+echo "  2. Grant the kill-switch service account roles/datastore.user (for Firestore velocity persistence) and roles/billing.admin & roles/billing.projectManager ONLY when arming KILL_SWITCH_ARMED=true."
 echo "  3. Keep speed-test payload traffic routed via Cloudflare Edge (Settings -> Cloudflare Global Edge)."

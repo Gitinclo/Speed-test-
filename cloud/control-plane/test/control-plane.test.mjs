@@ -186,3 +186,135 @@ test("Play RTDN webhook enforces bearer auth, deduplicates messageId, and backs 
     await srv.close();
   }
 });
+
+test("strict mode rejects unregistered keys, supports bearer-protected /v1/devices/register, and enforces HMAC on GET /v1/sync/telemetry", async () => {
+  const provisionToken = "provision-secret-token-001";
+  const keyId = "device_alpha_001";
+  const keyBytes = Buffer.alloc(32, 0x7a);
+  const srv = await startTestServer({
+    deviceProvisionToken: provisionToken,
+    maxWindowRequests: 10
+  });
+
+  try {
+    assert.equal(srv.requireRegisteredDeviceKeys, true);
+
+    const payload = JSON.stringify({
+      deviceKeyId: keyId,
+      records: [
+        {
+          recordTimestampMillis: 1733300100000,
+          downloadMbps: 185.4,
+          uploadMbps: 92.2,
+          pingMs: 16.1,
+          jitterMs: 2.3,
+          networkType: "5G",
+          redactedNetworkLabel: "5G NR",
+          serverRegion: "BOM",
+          dataUsedMb: 42.5
+        }
+      ]
+    });
+
+    // 1. Unregistered key must be rejected with 401 in strict mode
+    const unregHeaders = buildSignedHeaders({
+      method: "POST",
+      path: "/v1/sync/telemetry",
+      rawBody: payload,
+      keyId,
+      keyBytes,
+      timestampMs: Date.now(),
+      nonce: "nonce-unreg-0001"
+    });
+    const unregResp = await fetch(`${srv.baseUrl}/v1/sync/telemetry`, {
+      method: "POST",
+      headers: unregHeaders,
+      body: payload
+    });
+    assert.equal(unregResp.status, 401);
+
+    // 2. Device registration rejects missing/wrong bearer token and invalid key lengths
+    const badAuthReg = await fetch(`${srv.baseUrl}/v1/devices/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer wrong-token" },
+      body: JSON.stringify({ keyId, deviceKeyBase64: keyBytes.toString("base64") })
+    });
+    assert.equal(badAuthReg.status, 401);
+
+    const shortKeyReg = await fetch(`${srv.baseUrl}/v1/devices/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${provisionToken}` },
+      body: JSON.stringify({ keyId, deviceKeyBase64: Buffer.alloc(16, 1).toString("base64") })
+    });
+    assert.equal(shortKeyReg.status, 400);
+
+    // 3. Authorized provisioning registers the 256-bit key
+    const okReg = await fetch(`${srv.baseUrl}/v1/devices/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${provisionToken}` },
+      body: JSON.stringify({ keyId, deviceKeyBase64: keyBytes.toString("base64") })
+    });
+    assert.equal(okReg.status, 201);
+    const regJson = await okReg.json();
+    assert.equal(regJson.registered, true);
+    assert.equal(regJson.keyLengthBytes, 32);
+
+    // 4. Signed POST succeeds after registration
+    const postResp = await fetch(`${srv.baseUrl}/v1/sync/telemetry`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/sync/telemetry",
+        rawBody: payload,
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "nonce-reg-post-0001"
+      }),
+      body: payload
+    });
+    assert.equal(postResp.status, 200);
+
+    // 5. Unsigned GET /v1/sync/telemetry with only X-PulseNet-Key-Id is blocked (401)
+    const unsignedGet = await fetch(`${srv.baseUrl}/v1/sync/telemetry`, {
+      method: "GET",
+      headers: { "X-PulseNet-Key-Id": keyId }
+    });
+    assert.equal(unsignedGet.status, 401);
+
+    // 6. GET /v1/sync/telemetry with wrong HMAC key is blocked (401)
+    const forgedGet = await fetch(`${srv.baseUrl}/v1/sync/telemetry`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path: "/v1/sync/telemetry",
+        rawBody: "",
+        keyId,
+        keyBytes: Buffer.alloc(32, 0x99),
+        timestampMs: Date.now(),
+        nonce: "nonce-forged-get-0001"
+      })
+    });
+    assert.equal(forgedGet.status, 401);
+
+    // 7. Properly signed GET /v1/sync/telemetry succeeds (200) and returns synced record
+    const signedGet = await fetch(`${srv.baseUrl}/v1/sync/telemetry?since=0&limit=10`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path: "/v1/sync/telemetry",
+        rawBody: "",
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "nonce-signed-get-0001"
+      })
+    });
+    assert.equal(signedGet.status, 200);
+    const getJson = await signedGet.json();
+    assert.equal(getJson.records.length, 1);
+    assert.equal(getJson.records[0].downloadMbps, 185.4);
+  } finally {
+    await srv.close();
+  }
+});

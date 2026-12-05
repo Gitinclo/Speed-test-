@@ -5,6 +5,11 @@ import {
   evaluateKillSwitch,
   parseBudgetNotification
 } from "../lib/killswitch.mjs";
+import {
+  FirestoreRestAlertHistoryStore,
+  buildVelocityDocumentId
+} from "../lib/firestoreStore.mjs";
+import { createAlertHistoryStore } from "../index.mjs";
 
 function encodePubSubBudget(payload) {
   return {
@@ -139,4 +144,109 @@ test("evaluateKillSwitch triggers early on spend-avalanche velocity spike (50% -
   assert.equal(res2.action, "BILLING_DISABLED");
   assert.equal(disabled, true);
   assert.match(res2.triggerReason, /Spend-avalanche velocity detected/);
+});
+
+test("FirestoreRestAlertHistoryStore persists velocity state across simulated cold starts", async () => {
+  const remoteDocuments = new Map();
+  const observedAuthHeaders = [];
+
+  const mockFetch = async (url, init = {}) => {
+    observedAuthHeaders.push(init.headers?.Authorization ?? "");
+    const parsedUrl = new URL(url);
+    const docKey = parsedUrl.pathname;
+    if (init.method === "GET") {
+      if (!remoteDocuments.has(docKey)) {
+        return { status: 404, ok: false, async json() { return { error: { code: 404 } }; } };
+      }
+      return { status: 200, ok: true, async json() { return remoteDocuments.get(docKey); } };
+    }
+    if (init.method === "PATCH") {
+      const payload = JSON.parse(init.body);
+      remoteDocuments.set(docKey, payload);
+      return { status: 200, ok: true, async json() { return payload; } };
+    }
+    return { status: 405, ok: false, async json() { return {}; } };
+  };
+
+  assert.equal(
+    buildVelocityDocumentId("pulsenet-prod-in", "2026-12-01T00:00:00Z"),
+    "pulsenet-prod-in__2026-12-01T00_00_00Z"
+  );
+
+  // Instance A (before cold start) records the 50% threshold alert
+  const storeInstanceA = createAlertHistoryStore({
+    projectId: "pulsenet-prod-in",
+    firestoreCollection: "pulsenet_killswitch_state",
+    tokenProvider: async () => "gcp-metadata-token-A",
+    fetchImpl: mockFetch
+  });
+  assert.ok(storeInstanceA instanceof FirestoreRestAlertHistoryStore);
+
+  let billingDisabled = false;
+  const mockBilling = {
+    async isBillingEnabled() {
+      return !billingDisabled;
+    },
+    async disableBilling() {
+      billingDisabled = true;
+    }
+  };
+
+  const first = await evaluateKillSwitch({
+    notification: parseBudgetNotification(
+      encodePubSubBudget({
+        costAmount: 2550,
+        budgetAmount: 5000,
+        currencyCode: "INR",
+        alertThresholdExceeded: 0.5,
+        costIntervalStart: "2026-12-01T00:00:00Z"
+      })
+    ),
+    projectId: "pulsenet-prod-in",
+    armed: true,
+    velocityWindowSeconds: 600,
+    nowMs: 1_733_300_000_000,
+    alertHistoryStore: storeInstanceA,
+    billingClient: mockBilling
+  });
+  assert.equal(first.action, "NOOP");
+  assert.equal(billingDisabled, false);
+
+  // Instance B (fresh cold start, zero local memory) reads Firestore REST state and detects avalanche
+  const storeInstanceB = createAlertHistoryStore({
+    projectId: "pulsenet-prod-in",
+    firestoreCollection: "pulsenet_killswitch_state",
+    tokenProvider: async () => "gcp-metadata-token-B",
+    fetchImpl: mockFetch
+  });
+
+  const second = await evaluateKillSwitch({
+    notification: parseBudgetNotification(
+      encodePubSubBudget({
+        costAmount: 4100,
+        budgetAmount: 5000,
+        currencyCode: "INR",
+        alertThresholdExceeded: 0.8,
+        costIntervalStart: "2026-12-01T00:00:00Z"
+      })
+    ),
+    projectId: "pulsenet-prod-in",
+    armed: true,
+    velocityWindowSeconds: 600,
+    nowMs: 1_733_300_180_000, // 180s later <= 600s
+    alertHistoryStore: storeInstanceB,
+    billingClient: mockBilling
+  });
+  assert.equal(second.action, "BILLING_DISABLED");
+  assert.equal(billingDisabled, true);
+  assert.match(second.triggerReason, /Spend-avalanche velocity detected/);
+  assert.ok(observedAuthHeaders.includes("Bearer gcp-metadata-token-A"));
+  assert.ok(observedAuthHeaders.includes("Bearer gcp-metadata-token-B"));
+
+  // Unconfigured FIRESTORE_COLLECTION falls back cleanly to InMemoryAlertHistoryStore
+  const fallbackStore = createAlertHistoryStore({
+    projectId: "pulsenet-prod-in",
+    firestoreCollection: ""
+  });
+  assert.ok(fallbackStore instanceof InMemoryAlertHistoryStore);
 });

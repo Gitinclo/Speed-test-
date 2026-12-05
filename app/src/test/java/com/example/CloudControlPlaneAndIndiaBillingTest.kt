@@ -295,4 +295,116 @@ class CloudControlPlaneAndIndiaBillingTest {
         assertEquals(IndiaTaxProfile.BUSINESS_B2B_GST_ITC, selectedProfile)
         composeRule.onNodeWithTag("rbi_mandate_status_card").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun cloudControlPlaneClient_rejectsMalformedBillingSignatureAndSignsTelemetryReads() = runBlocking {
+        val signer = TelemetryIntegritySigner.forEphemeralKey(ByteArray(32) { 0x5C })
+        val okHttp = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .build()
+        val client = CloudControlPlaneClient(
+            okHttpClient = okHttp,
+            signer = signer,
+            allowLoopbackForTests = true
+        )
+
+        var capturedGetHeaders = mapOf<String, String>()
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val validHex64 = "a".repeat(64)
+        val worker = thread(start = true) {
+            // Request 1: verified=true with malformed serverSignatureHex -> must be rejected by client
+            server.accept().use { sock ->
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                var contentLength = 0
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    if (line.lowercase().startsWith("content-length:")) {
+                        contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                    }
+                }
+                if (contentLength > 0) reader.read(CharArray(contentLength))
+                val badSigReply = """{"verified":true,"authoritativeTier":"PRO_ANNUAL","authoritativeStatus":"ACTIVE","serverEventId":"evt_1","serverTimestampMillis":1733300000000,"serverSignatureHex":"not-valid-hex","region":"asia-south1 (Mumbai)"}"""
+                val rawResp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${badSigReply.toByteArray().size}\r\nConnection: close\r\n\r\n$badSigReply"
+                sock.getOutputStream().write(rawResp.toByteArray())
+                sock.getOutputStream().flush()
+            }
+            // Request 2: verified=true with valid 64-char hex serverSignatureHex -> accepted
+            server.accept().use { sock ->
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                var contentLength = 0
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    if (line.lowercase().startsWith("content-length:")) {
+                        contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                    }
+                }
+                if (contentLength > 0) reader.read(CharArray(contentLength))
+                val goodSigReply = """{"verified":true,"authoritativeTier":"PRO_ANNUAL","authoritativeStatus":"ACTIVE","serverEventId":"evt_2","serverTimestampMillis":1733300001000,"serverSignatureHex":"$validHex64","region":"asia-south1 (Mumbai)"}"""
+                val rawResp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${goodSigReply.toByteArray().size}\r\nConnection: close\r\n\r\n$goodSigReply"
+                sock.getOutputStream().write(rawResp.toByteArray())
+                sock.getOutputStream().flush()
+            }
+            // Request 3: signed GET /v1/sync/telemetry
+            server.accept().use { sock ->
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                val reqLine = reader.readLine().orEmpty()
+                val hdrs = mutableMapOf<String, String>()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    val idx = line.indexOf(':')
+                    if (idx > 0) {
+                        hdrs[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                    }
+                }
+                capturedGetHeaders = hdrs + ("_request_line" to reqLine)
+                val fetchReply = """{"region":"asia-south1 (Mumbai)","records":[{"recordTimestampMillis":1733300000000,"downloadMbps":250.0,"uploadMbps":120.0,"pingMs":11.5,"jitterMs":1.2,"networkType":"Wi-Fi","redactedNetworkLabel":"SSID#abc123","serverRegion":"BOM","dataUsedMb":50.0}]}"""
+                val rawResp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${fetchReply.toByteArray().size}\r\nConnection: close\r\n\r\n$fetchReply"
+                sock.getOutputStream().write(rawResp.toByteArray())
+                sock.getOutputStream().flush()
+            }
+        }
+
+        try {
+            val badResult = client.verifyBillingEntitlement(
+                baseUrl = "http://127.0.0.1:$port",
+                packageName = "com.aistudio.pulsenet.kxwrmq",
+                currentTier = "FREE",
+                currentStatus = "FREE",
+                rawPurchaseToken = "token-001"
+            )
+            assertTrue(badResult is CloudApiResult.Failure)
+
+            val goodResult = client.verifyBillingEntitlement(
+                baseUrl = "http://127.0.0.1:$port",
+                packageName = "com.aistudio.pulsenet.kxwrmq",
+                currentTier = "FREE",
+                currentStatus = "FREE",
+                rawPurchaseToken = "token-001"
+            )
+            assertTrue(goodResult is CloudApiResult.Success)
+            assertEquals(validHex64, (goodResult as CloudApiResult.Success).data.serverSignatureHex)
+
+            val fetchResult = client.fetchSyncedTelemetry(
+                baseUrl = "http://127.0.0.1:$port",
+                sinceMillis = 0L,
+                limit = 20
+            )
+            assertTrue(fetchResult is CloudApiResult.Success)
+            val fetched = (fetchResult as CloudApiResult.Success).data
+            assertEquals(1, fetched.records.size)
+            assertTrue(capturedGetHeaders.containsKey(CloudControlPlaneClient.HEADER_KEY_ID.lowercase()))
+            assertTrue(capturedGetHeaders.containsKey(CloudControlPlaneClient.HEADER_TIMESTAMP.lowercase()))
+            assertTrue(capturedGetHeaders.containsKey(CloudControlPlaneClient.HEADER_NONCE.lowercase()))
+            assertTrue(capturedGetHeaders.containsKey(CloudControlPlaneClient.HEADER_BODY_SHA256.lowercase()))
+            assertTrue(capturedGetHeaders.containsKey(CloudControlPlaneClient.HEADER_SIGNATURE.lowercase()))
+        } finally {
+            server.close()
+            worker.join(2000)
+        }
+    }
 }

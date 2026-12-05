@@ -6,6 +6,7 @@ import com.example.domain.cloud.CloudQuotaStatusResponse
 import com.example.domain.cloud.RedactedSyncRecord
 import com.example.domain.cloud.TelemetrySyncBatchRequest
 import com.example.domain.cloud.TelemetrySyncBatchResponse
+import com.example.domain.cloud.TelemetrySyncFetchResponse
 import com.example.domain.model.NetworkDiagnosticError
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.security.CustomEndpointValidator
@@ -135,7 +136,7 @@ class CloudControlPlaneClient(
             purchaseTokenHash = tokenHash
         )
         val bodyJson = json.encodeToString(payload)
-        executeSignedPost(
+        val result = executeSignedPost(
             url = "$safeBase$path",
             path = path,
             bodyJson = bodyJson,
@@ -143,6 +144,57 @@ class CloudControlPlaneClient(
             timestampMillis = nowMillis,
             nonce = nonce,
             parser = { json.decodeFromString<BillingVerifyResponse>(it) }
+        )
+        if (result is CloudApiResult.Success && result.data.verified && !isValidServerSignatureHex(result.data.serverSignatureHex)) {
+            return@withContext CloudApiResult.Failure(
+                NetworkDiagnosticError.ProbeFailed("Server billing verification signature is missing or malformed.")
+            )
+        }
+        result
+    }
+
+    suspend fun fetchSyncedTelemetry(
+        baseUrl: String,
+        sinceMillis: Long = 0L,
+        limit: Int = 50,
+        nowMillis: Long = System.currentTimeMillis()
+    ): CloudApiResult<TelemetrySyncFetchResponse> = withContext(Dispatchers.IO) {
+        val validated = validateControlPlaneUrl(baseUrl)
+        if (validated is EndpointValidationResult.Rejected) {
+            return@withContext CloudApiResult.Failure(
+                NetworkDiagnosticError.BlockedEndpoint(validated.reason)
+            )
+        }
+        val safeBase = (validated as EndpointValidationResult.Allowed).normalizedUrl
+        val path = "/v1/sync/telemetry"
+        val safeSince = sinceMillis.coerceAtLeast(0L)
+        val safeLimit = limit.coerceIn(1, 200)
+        val nonce = UUID.randomUUID().toString()
+        val keyId = signer.keyFingerprint()
+        val emptyBodySha = PiiRedactor.sha256Hex("")
+        val canonicalRequest = "GET|$path|$nowMillis|$nonce|$emptyBodySha"
+        val signedDigest = signer.signCanonicalPayload(
+            canonicalPayload = canonicalRequest,
+            signedAtUtcMillis = nowMillis
+        )
+        val request = Request.Builder()
+            .url("$safeBase$path?since=$safeSince&limit=$safeLimit")
+            .get()
+            .header("Accept", "application/json")
+            .header("Accept-Encoding", "identity")
+            .header("Cache-Control", "no-store")
+            .header(HEADER_KEY_ID, keyId)
+            .header(HEADER_TIMESTAMP, nowMillis.toString())
+            .header(HEADER_NONCE, nonce)
+            .header(HEADER_BODY_SHA256, emptyBodySha)
+            .header(HEADER_SIGNATURE, signedDigest.hmacSignatureHex)
+            .build()
+
+        executeJsonCall(
+            request = request,
+            bytesSent = 0L,
+            errorDetail = "control plane rejected telemetry read",
+            parser = { json.decodeFromString<TelemetrySyncFetchResponse>(it) }
         )
     }
 
@@ -226,6 +278,20 @@ class CloudControlPlaneClient(
             .header(HEADER_SIGNATURE, signedDigest.hmacSignatureHex)
             .build()
 
+        return executeJsonCall(
+            request = request,
+            bytesSent = bodyBytes.size.toLong(),
+            errorDetail = "control plane rejected request",
+            parser = parser
+        )
+    }
+
+    private fun <T> executeJsonCall(
+        request: Request,
+        bytesSent: Long,
+        errorDetail: String,
+        parser: (String) -> T
+    ): CloudApiResult<T> {
         return try {
             okHttpClient.newCall(request).execute().use { response ->
                 val respBody = response.body?.string().orEmpty()
@@ -241,7 +307,7 @@ class CloudControlPlaneClient(
                     return CloudApiResult.Failure(
                         error = NetworkDiagnosticError.HttpFailure(
                             statusCode = response.code,
-                            detail = "control plane rejected request"
+                            detail = errorDetail
                         ),
                         httpStatusCode = response.code
                     )
@@ -249,7 +315,7 @@ class CloudControlPlaneClient(
                 val parsed = parser(respBody)
                 CloudApiResult.Success(
                     data = parsed,
-                    bytesSent = bodyBytes.size.toLong(),
+                    bytesSent = bytesSent,
                     bytesReceived = receivedBytes
                 )
             }
@@ -260,10 +326,14 @@ class CloudControlPlaneClient(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val SERVER_SIGNATURE_HEX_REGEX = Regex("^[a-f0-9]{64}$")
         const val HEADER_KEY_ID = "X-PulseNet-Key-Id"
         const val HEADER_TIMESTAMP = "X-PulseNet-Timestamp"
         const val HEADER_NONCE = "X-PulseNet-Nonce"
         const val HEADER_BODY_SHA256 = "X-PulseNet-Body-Sha256"
         const val HEADER_SIGNATURE = "X-PulseNet-Signature"
+
+        fun isValidServerSignatureHex(signatureHex: String): Boolean =
+            SERVER_SIGNATURE_HEX_REGEX.matches(signatureHex.trim())
     }
 }
