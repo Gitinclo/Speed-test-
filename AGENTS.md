@@ -22,8 +22,10 @@ This document is the authoritative operating contract for human contributors and
 | Exporters | `app/src/main/java/com/example/data/export/SpeedTestShareExporter.kt`, `IspEvidencePdfExporter.kt` | `FileProvider` PNG, JSON, RFC 4180 CSV, and native `PdfDocument` ISP SLA report generation with default-on PII redaction. |
 | Background Workers | `app/src/main/java/com/example/worker/` (`BackgroundMonitorScheduler.kt`, `NetworkMonitorWorker.kt`, `ScheduledSpeedWorker.kt`, `SubscriptionExpirationWorker.kt`) | WorkManager periodic probes with unmetered Wi-Fi, battery-not-low, charging, and monthly byte-cap safeguards. |
 | Compose UI | `app/src/main/java/com/example/ui/` (`PulseNetApp.kt`, `navigation/`, `screens/`, `components/`, `viewmodel/`, `theme/`) | Unidirectional Material 3 Compose UI (`StateFlow` + `collectAsStateWithLifecycle`), adaptive `NavigationBar`/`NavigationRail`, and `Modifier.testTag` coverage. |
-| Automated Tests | `app/src/test/java/com/example/` (12 JVM & Robolectric test suites) | Deterministic offline unit, Robolectric, Compose UI, SSRF/redirect, billing guardrail, and Room `v1→v6` migration tests. |
-| Audit & CI | `AUDIT_REPORT.md`, `.github/workflows/android-ci.yml`, `docs/` | 7-domain engineering audit record, CI verification pipeline, and planned backend specifications. |
+| Cloud Control Plane (Android) | `app/src/main/java/com/example/domain/cloud/`, `data/cloud/`, `ui/components/CloudControlPlanePanel.kt`, `ui/viewmodel/CloudSyncViewModel.kt` | HTTPS-only HMAC-signed telemetry sync & Play verification client, DataStore egress/quota tracker, and 3-profile India GST / RBI ₹15,000 readiness UI. |
+| GCP Control Plane & Kill-Switch | `cloud/control-plane/`, `cloud/spend-killswitch/`, `docs/CLOUD_BILLING_INDIA_RUNBOOK.md` | Deployable `asia-south1` Cloud Run API (RTDN webhooks, receipt verify, sync, rate limits), Pub/Sub `stopBilling` spend kill-switch (hard cap + velocity avalanche), and India GST/RBI setup guide. |
+| Automated Tests | `app/src/test/java/com/example/` (13 JVM & Robolectric suites) + `cloud/*/test/` (`node --test`) | Deterministic offline Android unit, Robolectric, Compose UI, SSRF/redirect, Room `v1→v6` migrations, and backend/kill-switch verification suites. |
+| Audit & CI | `AUDIT_REPORT.md`, `.github/workflows/android-ci.yml`, `docs/` | 7-domain engineering audit record, CI verification pipeline, and setup runbooks. |
 
 ---
 

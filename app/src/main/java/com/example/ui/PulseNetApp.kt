@@ -57,6 +57,7 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SurfaceBase
+import com.example.ui.viewmodel.CloudSyncViewModel
 import com.example.ui.viewmodel.DiagnosticsViewModel
 import com.example.ui.viewmodel.HistoryViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -121,9 +122,21 @@ fun PulseNetApp(
         )
     )
 
+    val cloudSyncViewModel: CloudSyncViewModel = viewModel(
+        factory = CloudSyncViewModel.factory(
+            cloudSyncPreferencesRepository = appContainer.cloudSyncPreferencesRepository,
+            cloudControlPlaneClient = appContainer.cloudControlPlaneClient,
+            historyRepository = appContainer.historyRepository,
+            settingsRepository = appContainer.settingsRepository,
+            subscriptionRepository = appContainer.subscriptionRepository,
+            telemetryIntegritySigner = appContainer.telemetryIntegritySigner
+        )
+    )
+
     val entitlement by subscriptionViewModel.entitlement.collectAsStateWithLifecycle()
     val guardrailHealth by subscriptionViewModel.guardrailHealth.collectAsStateWithLifecycle()
     val auditLedger by subscriptionViewModel.auditLedger.collectAsStateWithLifecycle()
+    val cloudSyncState by cloudSyncViewModel.uiState.collectAsStateWithLifecycle()
 
     val navItems = remember {
         listOf(
@@ -349,6 +362,14 @@ fun PulseNetApp(
                             entitlement = entitlement,
                             guardrailHealth = guardrailHealth,
                             auditLedger = auditLedger,
+                            cloudSyncState = cloudSyncState,
+                            onToggleCloudSync = cloudSyncViewModel::setCloudSyncEnabled,
+                            onSaveControlPlaneUrl = cloudSyncViewModel::saveControlPlaneUrl,
+                            onCloudSyncNow = cloudSyncViewModel::syncTelemetryNow,
+                            onCloudVerifyEntitlement = cloudSyncViewModel::verifyEntitlementNow,
+                            onSelectIndiaTaxProfile = cloudSyncViewModel::selectTaxProfile,
+                            onSetIntraStateGst = cloudSyncViewModel::setIntraStateGst,
+                            onSetEstimatedMonthlyGb = cloudSyncViewModel::setEstimatedMonthlySpeedTestGb,
                             onRunSweeperNow = subscriptionViewModel::runExpirationSweeperNow,
                             onTestStaleEvent = subscriptionViewModel::testStaleEventGuard,
                             onTestDuplicateReplay = subscriptionViewModel::testDuplicateReplayGuard,

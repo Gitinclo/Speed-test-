@@ -1,0 +1,14 @@
+{
+  "name": "pulsenet-control-plane",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PulseNet Cloud Run control plane (asia-south1) for Google Play RTDN webhooks, authoritative receipt verification, and PII-redacted multi-device telemetry sync.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -69,10 +69,12 @@ import com.example.domain.model.UserSettings
 import com.example.domain.security.CustomEndpointValidator
 import com.example.domain.security.EndpointValidationResult
 import androidx.compose.material3.LinearProgressIndicator
+import com.example.domain.cloud.IndiaTaxProfile
 import com.example.domain.subscription.BillingAuditRecord
 import com.example.domain.subscription.EntitlementState
 import com.example.domain.subscription.GuardrailHealthSnapshot
 import com.example.domain.subscription.ProFeature
+import com.example.ui.components.CloudControlPlanePanel
 import com.example.ui.components.GuardrailStatusPanel
 import com.example.ui.components.QuickSettingsDialog
 import com.example.ui.components.SettingsProStatusCard
@@ -87,6 +89,7 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SlateMuted
+import com.example.ui.viewmodel.CloudSyncUiState
 import com.example.ui.viewmodel.VerificationBannerState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -101,6 +104,14 @@ fun SettingsScreen(
     entitlement: EntitlementState = EntitlementState(),
     guardrailHealth: GuardrailHealthSnapshot = GuardrailHealthSnapshot(),
     auditLedger: List<BillingAuditRecord> = emptyList(),
+    cloudSyncState: CloudSyncUiState = CloudSyncUiState(),
+    onToggleCloudSync: (Boolean) -> Unit = {},
+    onSaveControlPlaneUrl: (String) -> Unit = {},
+    onCloudSyncNow: () -> Unit = {},
+    onCloudVerifyEntitlement: () -> Unit = {},
+    onSelectIndiaTaxProfile: (IndiaTaxProfile) -> Unit = {},
+    onSetIntraStateGst: (Boolean) -> Unit = {},
+    onSetEstimatedMonthlyGb: (Int) -> Unit = {},
     onRunSweeperNow: () -> Unit = {},
     onTestStaleEvent: () -> Unit = {},
     onTestDuplicateReplay: () -> Unit = {},
@@ -175,6 +186,19 @@ fun SettingsScreen(
                 onRunSweeperNow = onRunSweeperNow,
                 onTestStaleEvent = onTestStaleEvent,
                 onTestDuplicateReplay = onTestDuplicateReplay,
+                initiallyExpanded = true
+            )
+
+            // Cloud Control Plane, Egress Quotas & India GST Readiness Panel
+            CloudControlPlanePanel(
+                state = cloudSyncState,
+                onToggleCloudSync = onToggleCloudSync,
+                onSaveControlPlaneUrl = onSaveControlPlaneUrl,
+                onSyncNow = onCloudSyncNow,
+                onVerifyEntitlement = onCloudVerifyEntitlement,
+                onSelectTaxProfile = onSelectIndiaTaxProfile,
+                onSetIntraStateGst = onSetIntraStateGst,
+                onSetEstimatedMonthlyGb = onSetEstimatedMonthlyGb,
                 initiallyExpanded = true
             )
 

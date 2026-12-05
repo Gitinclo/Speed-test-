@@ -12,6 +12,12 @@ class HistoryRepository(private val dao: SpeedTestDao) {
     fun observeLatestRecord(): Flow<SpeedTestRecord?> =
         dao.observeLatest().map { it?.toDomain() }
 
+    suspend fun getRecordsAfterTimestamp(
+        afterTimestampMillis: Long,
+        limit: Int = 50
+    ): List<SpeedTestRecord> =
+        dao.getAfterTimestamp(afterTimestampMillis, limit).map { it.toDomain() }
+
     suspend fun saveRecord(record: SpeedTestRecord): Long =
         dao.insert(SpeedTestRecordEntity.fromDomain(record))
 

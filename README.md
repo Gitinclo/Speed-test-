@@ -20,8 +20,9 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 | Typed domain errors & zero force-unwraps | **Implemented** | Sealed `NetworkDiagnosticError` and `BillingEntitlementError` in `DomainErrorsAndConfig.kt`; `0` `!!` force-unwraps across `app/src/main/java`. |
 | Background WorkManager checks & safeguards | **Implemented** | `ScheduledSpeedWorker.kt`, `NetworkMonitorWorker.kt`, `SubscriptionExpirationWorker.kt` with Wi-Fi-only, battery-not-low, charging, and monthly data-cap guards. |
 | Privacy redaction & native exports (PNG, JSON, CSV, Signed ISP PDF) | **Implemented** | Default-on SSID hashing (`SSID#...`) & IP/email scrubbing via `PiiRedactor.kt` across all `FileProvider` exports; HMAC-SHA256 digest in ISP PDF via `TelemetryIntegritySigner.kt`. |
-| Subscription guardrails & Play Billing 7.1.1 | **Implemented (On-Device)** | 9-state lifecycle machine (`SubscriptionModels.kt`), monotonic ordering, idempotency deduplication, minor-unit integer pricing, append-only Room `billing_audit_ledger`, and `BuildConfig.DEBUG`-only local preview isolation. |
-| Server-side billing webhook backend, Cloud/Web multi-device sync, & lab calibration harness | **Planned (`docs/`)** | Design specifications in `docs/` describe future cloud/server architecture not yet provisioned on a remote backend. |
+| Subscription guardrails & Play Billing 7.1.1 | **Implemented (On-Device + Control Plane)** | 9-state lifecycle machine (`SubscriptionModels.kt`), monotonic ordering, idempotency deduplication, minor-unit integer pricing, append-only Room `billing_audit_ledger`, `BuildConfig.DEBUG`-only local preview isolation, plus Cloud Run `/v1/billing/rtdn` & `/v1/billing/verify` scaffold. |
+| Cloud Control Plane sync, GCP Spend Kill-Switch & India GST/RBI readiness | **Implemented (Client + Deployable GCP Kit)** | Hardened HTTPS-only Android sync/verification client (`CloudControlPlaneClient.kt`), Settings UI with egress/quota meters & 3-profile India GST/RBI ₹15,000 estimator (`CloudControlPlanePanel.kt`), deployable `asia-south1` Cloud Run API (`cloud/control-plane/`), Pub/Sub `stopBilling` kill-switch (`cloud/spend-killswitch/`), and India setup runbook (`docs/CLOUD_BILLING_INDIA_RUNBOOK.md`). |
+| Live remote GCP deployment & physical lab calibration harness | **External Deployment (`docs/`)** | Ready-to-deploy Cloud Run & kill-switch scripts are in `cloud/`; live GCP billing account provisioning, Play Console RTDN linking, and `iperf3` physical lab testing occur outside the repo. |
 
 ---
 
@@ -34,6 +35,9 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       └── android-ci.yml                          # GitHub Actions CI: unit tests, lintDebug, assembleDebug, R8 release check
 ├── AUDIT_REPORT.md                                 # 7-domain engineering audit report, scores, and verified command logs
 ├── AGENTS.md                                       # Contributor & AI coding agent invariants, module map, and CLI gates
+├── cloud/
+│   ├── control-plane/                              # Deployable GCP Cloud Run (asia-south1) control plane (sync, verify, Play RTDN, rate limits)
+│   └── spend-killswitch/                           # GCP Pub/Sub stopBilling kill-switch (hard cap + velocity avalanche) & deploy-gcp-india.sh
 ├── app/
 │   ├── build.gradle.kts                            # Android config, R8 release shrinking, KSP room.schemaLocation, Robolectric setup
 │   ├── proguard-rules.pro                          # R8 keep rules for Serialization, Moshi, Room, WorkManager, Play Billing, OkHttp
@@ -52,13 +56,16 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       │       ├── MainActivity.kt                 # Single-activity Compose entry point
 │       │       ├── PulseNetApplication.kt          # AppContainer dependency graph & worker bootstrap
 │       │       ├── data/
+│       │       │   ├── cloud/
+│       │       │   │   ├── CloudControlPlaneClient.kt      # HTTPS-only HMAC-signed sync & billing verification OkHttp client
+│       │       │   │   └── CloudSyncPreferencesRepository.kt # DataStore sync cursor, egress bytes, daily API quota & India tax profile
 │       │       │   ├── export/
 │       │       │   │   ├── SpeedTestShareExporter.kt       # Redacted PNG, JSON, RFC 4180 CSV FileProvider exporter
 │       │       │   │   └── IspEvidencePdfExporter.kt       # Signed native PdfDocument ISP SLA evidence report
 │       │       │   ├── local/
 │       │       │   │   ├── PulseNetDatabase.kt             # Room v6 DB (exportSchema=true) & MIGRATION_1_2..5_6
 │       │       │   │   ├── SpeedTestRecordEntity.kt        # speed_test_records table (v1/v3/v4 columns + v6 indices)
-│       │       │   │   ├── SpeedTestDao.kt                 # Indexed telemetry CRUD, bounded observeRecent & Flow queries
+│       │       │   │   ├── SpeedTestDao.kt                 # Indexed telemetry CRUD, bounded observeRecent & watermark sync queries
 │       │       │   │   ├── NetworkHealthLogEntity.kt       # network_health_logs table (v2 + v6 timestamp index)
 │       │       │   │   ├── NetworkHealthDao.kt             # Wi-Fi health log DAO
 │       │       │   │   ├── BillingAuditLedgerEntity.kt     # Append-only billing_audit_ledger table (v5)
@@ -79,6 +86,7 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       │       │       ├── PlayBillingClientManager.kt     # Google Play Billing 7.1.1 purchase, ack & restore flow
 │       │       │       └── GuardrailQuotaRepository.kt     # Daily test & export rate-limit quota tracking
 │       │       ├── domain/
+│       │       │   ├── cloud/                              # CloudControlPlaneModels (3 India tax profiles, GST/RBI estimator, sync DTOs)
 │       │       │   ├── diagnostics/                        # Diagnostics result models & BottleneckAnalyzer
 │       │       │   ├── math/                               # SpeedMath (decimal Mbps, warm-up trimming, bufferbloat, percentiles)
 │       │       │   ├── model/
@@ -87,22 +95,23 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       │       │   ├── security/
 │       │       │   │   ├── CustomEndpointValidator.kt      # Public-only SSRF URL validator, redirect guard, SafePublicEndpointDns & Interceptor
 │       │       │   │   ├── PiiRedactor.kt                  # SSID hashing & IP/email/token scrubbing
-│       │       │   │   └── TelemetryIntegritySigner.kt     # HMAC-SHA256 report signing for ISP evidence PDFs
+│       │       │   │   └── TelemetryIntegritySigner.kt     # HMAC-SHA256 report & sync request signing
 │       │       │   └── subscription/                       # SubscriptionModels.kt (9-state machine), minor-unit pricing, proration & SLA analyzer
 │       │       ├── ui/
 │       │       │   ├── PulseNetApp.kt                      # Adaptive NavigationBar / NavigationRail + NavHost
-│       │       │   ├── components/                         # SpeedometerGauge, RealtimeBandwidthChart, GuardrailStatusPanel, etc.
+│       │       │   ├── components/                         # SpeedometerGauge, RealtimeBandwidthChart, GuardrailStatusPanel, CloudControlPlanePanel
 │       │       │   ├── navigation/                         # @Serializable PulseNetRoute definitions
 │       │       │   ├── screens/                            # TestDashboardScreen, DiagnosticsScreen, HistoryScreen, SettingsScreen, SubscriptionPaywallScreen
 │       │       │   ├── theme/                              # Material 3 dark telemetry theme
-│       │       │   └── viewmodel/                          # StateFlow ViewModels for all 5 feature domains
+│       │       │   └── viewmodel/                          # StateFlow ViewModels for all feature domains (incl. CloudSyncViewModel)
 │       │       └── worker/
 │       │           ├── BackgroundMonitorScheduler.kt       # WorkManager scheduling with constraint safeguards
 │       │           ├── NetworkMonitorWorker.kt             # Periodic 15m Wi-Fi health probes
 │       │           ├── ScheduledSpeedWorker.kt             # Periodic Pro speed checks with monthly byte cap
 │       │           └── SubscriptionExpirationWorker.kt     # Periodic entitlement expiration & offline-grace sweeper
-│       └── test/java/com/example/                          # 12 JVM & Robolectric test suites (74 tests: math, engine, UI, guardrails, SSRF/redirects, Room v1->v6 migrations)
-├── docs/                                                   # Architecture specs, design system, and planned backend/roadmap docs
+│       └── test/java/com/example/                          # 13 JVM & Robolectric test suites (math, engine, UI, guardrails, cloud sync/GST, Room v1->v6)
+├── docs/
+│   └── CLOUD_BILLING_INDIA_RUNBOOK.md                      # Step-by-step GCP India (asia-south1), 3-profile GST & RBI 2026 e-mandate setup guide
 ├── gradle/libs.versions.toml                               # Centralized Gradle Version Catalog
 ├── build.gradle.kts                                        # Root Gradle build script
 ├── settings.gradle.kts                                     # Gradle module & repository config

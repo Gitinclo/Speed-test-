@@ -1,0 +1,13 @@
+{
+  "name": "pulsenet-gcp-spend-killswitch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Google Cloud Pub/Sub budget kill-switch function with hard-cap and spend-avalanche velocity detection for PulseNet India (asia-south1).",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

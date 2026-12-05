@@ -2,6 +2,9 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import com.example.data.cloud.CloudControlPlaneClient
+import com.example.data.cloud.CloudSyncPreferencesRepository
+import com.example.data.cloud.pulseNetCloudSyncDataStore
 import com.example.data.local.HistoryRepository
 import com.example.data.local.NetworkHealthRepository
 import com.example.data.local.PulseNetDatabase
@@ -50,6 +53,15 @@ class AppContainer(context: Context) {
     }
     val connectivityMonitor: ConnectivityMonitor by lazy { ConnectivityMonitor(appContext) }
     val okHttpClient: OkHttpClient by lazy { SpeedTestEngine.defaultOkHttpClient() }
+    val cloudSyncPreferencesRepository: CloudSyncPreferencesRepository by lazy {
+        CloudSyncPreferencesRepository(appContext.pulseNetCloudSyncDataStore)
+    }
+    val cloudControlPlaneClient: CloudControlPlaneClient by lazy {
+        CloudControlPlaneClient(
+            okHttpClient = okHttpClient,
+            signer = telemetryIntegritySigner
+        )
+    }
     val latencyTracker: LatencyTracker by lazy { LatencyTracker(okHttpClient = okHttpClient) }
     val speedTestEngine: SpeedTestEngine by lazy {
         SpeedTestEngine(okHttpClient = okHttpClient, latencyTracker = latencyTracker)

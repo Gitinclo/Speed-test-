@@ -287,4 +287,20 @@
     <string name="label_redact_exports">Redact Sensitive Fields in Exports</string>
     <string name="desc_redact_exports">Masks Wi-Fi SSIDs and scrubs IP addresses or email identifiers in shared JSON, CSV, PNG, and ISP PDF reports.</string>
     <string name="warning_custom_server_privacy">Custom server tests transmit requests directly to the public host you enter. Private LAN, loopback, and link-local addresses are blocked by default.</string>
+
+    <!-- Cloud Control Plane, Egress Quotas & India Billing Readiness -->
+    <string name="cloud_panel_title">Cloud Control Plane &amp; Egress Guardrails</string>
+    <string name="cloud_panel_subtitle">GCP India (asia-south1) sync, HMAC verification &amp; Cloudflare Edge routing</string>
+    <string name="cloud_toggle_label">Enable Multi-Device Cloud Sync</string>
+    <string name="cloud_toggle_desc">Syncs PII-redacted test history and verifies Play Billing receipts with your Cloud Run control plane.</string>
+    <string name="cloud_url_label">Control Plane HTTPS URL</string>
+    <string name="cloud_url_hint">https://pulsenet-api-asia-south1.run.app</string>
+    <string name="cloud_action_save_url">Save</string>
+    <string name="cloud_action_sync_now">Sync Now</string>
+    <string name="cloud_action_verify_billing">Verify Plan</string>
+    <string name="cloud_edge_routing_badge">Speed-Test Traffic: Cloudflare Edge ($0 Origin Egress)</string>
+    <string name="cloud_india_gst_title">INDIA CLOUD BILLING &amp; GST READINESS</string>
+    <string name="cloud_intra_state_label" formatted="false">Intra-State Bill-To Match (9% CGST + 9% SGST)</string>
+    <string name="cloud_inter_state_label" formatted="false">Inter-State Supply (18% IGST)</string>
+    <string name="cloud_slider_egress_fmt">Simulated Speed-Test Volume: %1$d GB / mo</string>
 </resources>
