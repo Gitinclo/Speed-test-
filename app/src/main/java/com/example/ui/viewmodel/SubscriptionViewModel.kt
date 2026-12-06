@@ -302,7 +302,7 @@ class SubscriptionViewModel(
     ): ProrationQuote? {
         if (!entitlement.hasProAccess()) return null
         if (entitlement.tier != SubscriptionTier.PRO_MONTHLY) return null
-        if (selectedTier != SubscriptionTier.PRO_ANNUAL && selectedTier != SubscriptionTier.LIFETIME_PASS) return null
+        if (selectedTier != SubscriptionTier.PRO_ANNUAL) return null
         val fromOffer = offers.firstOrNull { it.tier == SubscriptionTier.PRO_MONTHLY }
         val toOffer = offers.firstOrNull { it.tier == selectedTier }
         val fromPrice = fromOffer?.priceMinor ?: SubscriptionTier.PRO_MONTHLY.defaultPrice

@@ -256,7 +256,6 @@ class SubscriptionRepository(
         val expiresAt = when (tier) {
             SubscriptionTier.PRO_MONTHLY -> safeTimestamp + THIRTY_DAYS_MS
             SubscriptionTier.PRO_ANNUAL -> safeTimestamp + ONE_YEAR_MS
-            SubscriptionTier.LIFETIME_PASS -> null
             SubscriptionTier.FREE -> null
         }
         val event = BillingEvent(
@@ -285,19 +284,18 @@ class SubscriptionRepository(
         if (targetStatus == SubscriptionStatus.FREE) {
             return resetToFree(EntitlementSource.LOCAL_PREVIEW, baseTs)
         }
-        // Ensure we have a recurring tier when simulating recurring lifecycle states from FREE or LIFETIME_PASS
+        // Ensure we have a recurring tier when simulating recurring lifecycle states from FREE
         val activeTier = when {
             current.tier == SubscriptionTier.PRO_MONTHLY || current.tier == SubscriptionTier.PRO_ANNUAL -> current.tier
             else -> SubscriptionTier.PRO_ANNUAL
         }
 
-        // If currently FREE, EXPIRED, REVOKED, or LIFETIME_PASS and simulating a recurring-only status,
+        // If currently FREE, EXPIRED, or REVOKED and simulating a recurring-only status,
         // first activate a preview recurring tier so state machine transitions remain strictly valid.
         val needsPrerequisiteActive = (
             current.status == SubscriptionStatus.FREE ||
                 current.status == SubscriptionStatus.EXPIRED ||
-                current.status == SubscriptionStatus.REVOKED ||
-                current.tier == SubscriptionTier.LIFETIME_PASS
+                current.status == SubscriptionStatus.REVOKED
             ) && targetStatus != SubscriptionStatus.ACTIVE && targetStatus != SubscriptionStatus.TRIALING
 
         var effectiveTs = baseTs
@@ -475,9 +473,26 @@ class SubscriptionRepository(
     }
 
     private fun Preferences.toEntitlementState(): EntitlementState {
-        val tier = this[Keys.TIER]?.let {
+        val rawTier = this[Keys.TIER]
+        val parsedTier = rawTier?.let {
             runCatching { SubscriptionTier.valueOf(it) }.getOrNull()
-        } ?: SubscriptionTier.FREE
+        }
+        // Fail-closed: any legacy/unsupported persisted tier (e.g., LIFETIME_PASS / PRO_LIFETIME) resets cleanly to FREE.
+        if (rawTier != null && parsedTier == null) {
+            return EntitlementState(
+                tier = SubscriptionTier.FREE,
+                status = SubscriptionStatus.FREE,
+                source = EntitlementSource.NONE,
+                expiresAtMillis = null,
+                lastEventIdempotencyKey = this[Keys.LAST_EVENT_KEY],
+                lastUpdatedMillis = this[Keys.LAST_UPDATED_MILLIS] ?: 0L,
+                planVersion = this[Keys.PLAN_VERSION] ?: EntitlementState.DEFAULT_PLAN_VERSION,
+                lastVerifiedAtMillis = 0L,
+                offlineGraceHours = this[Keys.OFFLINE_GRACE_HOURS] ?: EntitlementState.DEFAULT_OFFLINE_GRACE_HOURS,
+                revocationReason = "Unsupported legacy tier removed"
+            )
+        }
+        val tier = parsedTier ?: SubscriptionTier.FREE
         val status = SubscriptionStatus.fromWireName(this[Keys.STATUS])
         val source = this[Keys.SOURCE]?.let {
             runCatching { EntitlementSource.valueOf(it) }.getOrNull()

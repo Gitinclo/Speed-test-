@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.export.IspEvidencePdfExporter
 import com.example.data.local.SettingsRepository
@@ -36,6 +38,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -184,27 +187,14 @@ class PulseNetSubscriptionTest {
         assertTrue(canceled.newState.hasProAccess(nowMillis = 15_000L))
         assertFalse(canceled.newState.hasProAccess(nowMillis = 25_000L))
 
-        // Invalid: Lifetime Pass cannot enter PAST_DUE
-        val lifetimeState = EntitlementState(
-            tier = SubscriptionTier.LIFETIME_PASS,
-            status = SubscriptionStatus.ACTIVE,
-            source = EntitlementSource.GOOGLE_PLAY
-        )
-        val invalidLifetime = SubscriptionStateMachine.applyEvent(
-            currentState = lifetimeState,
-            processedIdempotencyKeys = keys,
-            event = BillingEvent(
-                idempotencyKey = "evt-lifetime-pastdue",
-                type = BillingEventType.ENTERED_PAST_DUE,
-                tier = SubscriptionTier.LIFETIME_PASS,
-                source = EntitlementSource.GOOGLE_PLAY
-            )
-        )
-        assertTrue(invalidLifetime is StateTransitionResult.InvalidTransition)
+        // Lifetime Pass is permanently removed and lifetime SKUs are always rejected
+        assertTrue(SubscriptionTier.entries.none { it.name.contains("LIFETIME", ignoreCase = true) })
+        assertNull(SubscriptionTier.fromProductId("pulsenet_lifetime_pass"))
+        assertNull(SubscriptionTier.fromProductId("pulsenet_pro_lifetime"))
     }
 
     @Test
-    fun subscriptionRepository_persistsLocalPreviewTiers_andDeduplicatesEvents() = runTest {
+    fun subscriptionRepository_persistsLocalPreviewTiers_deduplicatesEvents_andResetsLegacyLifetime() = runTest {
         val ds = PreferenceDataStoreFactory.create(
             scope = backgroundScope,
             produceFile = { File(context.cacheDir, "test_sub_${UUID.randomUUID()}.preferences_pb") }
@@ -221,9 +211,9 @@ class PulseNetSubscriptionTest {
         assertEquals(EntitlementSource.LOCAL_PREVIEW, afterAnnual.source)
         assertTrue(afterAnnual.hasProAccess())
 
-        val lifetimeRes = repo.activateLocalPreview(SubscriptionTier.LIFETIME_PASS)
-        assertTrue(lifetimeRes is StateTransitionResult.Applied)
-        assertEquals(SubscriptionTier.LIFETIME_PASS, repo.getCurrentEntitlement().tier)
+        val monthlyRes = repo.activateLocalPreview(SubscriptionTier.PRO_MONTHLY)
+        assertTrue(monthlyRes is StateTransitionResult.Applied)
+        assertEquals(SubscriptionTier.PRO_MONTHLY, repo.getCurrentEntitlement().tier)
 
         val graceRes = repo.simulateLocalStatus(SubscriptionStatus.GRACE_PERIOD)
         assertTrue(graceRes is StateTransitionResult.Applied)
@@ -238,6 +228,18 @@ class PulseNetSubscriptionTest {
         )
         assertTrue(repo.applyBillingEvent(duplicateEvt) is StateTransitionResult.Applied)
         assertTrue(repo.applyBillingEvent(duplicateEvt) is StateTransitionResult.DuplicateIgnored)
+
+        // Legacy persisted LIFETIME_PASS entitlement must fail closed and reset to FREE
+        ds.edit { prefs ->
+            prefs[stringPreferencesKey("sub_tier")] = "LIFETIME_PASS"
+            prefs[stringPreferencesKey("sub_status")] = "ACTIVE"
+            prefs[stringPreferencesKey("sub_source")] = "GOOGLE_PLAY"
+        }
+        val legacyReset = repo.getCurrentEntitlement()
+        assertEquals(SubscriptionTier.FREE, legacyReset.tier)
+        assertEquals(SubscriptionStatus.FREE, legacyReset.status)
+        assertEquals(EntitlementSource.NONE, legacyReset.source)
+        assertFalse(legacyReset.hasProAccess())
 
         repo.resetToFree()
         assertEquals(SubscriptionTier.FREE, repo.getCurrentEntitlement().tier)
@@ -368,11 +370,12 @@ class PulseNetSubscriptionTest {
         composeRule.onNodeWithTag("plan_card_pro_monthly").performScrollTo().performClick()
         assertEquals(SubscriptionTier.PRO_MONTHLY, selectedTier)
 
-        composeRule.onNodeWithTag("plan_card_lifetime_pass").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("plan_card_lifetime_pass").assertDoesNotExist()
         composeRule.onNodeWithTag("paywall_feature_matrix").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("local_entitlement_tester_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("local_tier_lifetime_pass").performScrollTo().performClick()
-        assertEquals(SubscriptionTier.LIFETIME_PASS, activatedPreviewTier)
+        composeRule.onNodeWithTag("local_tier_lifetime_pass").assertDoesNotExist()
+        composeRule.onNodeWithTag("local_tier_pro_annual").performScrollTo().performClick()
+        assertEquals(SubscriptionTier.PRO_ANNUAL, activatedPreviewTier)
     }
 
     @Test

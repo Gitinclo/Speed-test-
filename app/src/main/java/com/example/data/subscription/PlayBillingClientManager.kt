@@ -49,7 +49,7 @@ sealed interface BillingLaunchResult {
 }
 
 /**
- * Manages real Google Play Billing Library v7+ (`SUBS` + `INAPP`) connections,
+ * Manages real Google Play Billing Library v7+ (`SUBS`-only recurring subscriptions),
  * exact integer minor-unit pricing extraction (`priceAmountMicros`), double-subscription
  * prevention, purchase acknowledgements, and offline verification heartbeat refreshes.
  */
@@ -76,7 +76,6 @@ class PlayBillingClientManager(
         .setListener(this)
         .enablePendingPurchases(
             PendingPurchasesParams.newBuilder()
-                .enableOneTimeProducts()
                 .enablePrepaidPlans()
                 .build()
         )
@@ -124,34 +123,12 @@ class PlayBillingClientManager(
                     .build()
             }
         }
-        val inAppProducts = listOf(SubscriptionTier.LIFETIME_PASS).mapNotNull { tier ->
-            tier.productId?.let { id ->
-                QueryProductDetailsParams.Product.newBuilder()
-                    .setProductId(id)
-                    .setProductType(BillingClient.ProductType.INAPP)
-                    .build()
-            }
-        }
 
         val foundDetails = mutableMapOf<SubscriptionTier, ProductDetails>()
 
         if (subsProducts.isNotEmpty()) {
             val params = QueryProductDetailsParams.newBuilder()
                 .setProductList(subsProducts)
-                .build()
-            val result = billingClient.queryProductDetails(params)
-            if (result.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                result.productDetailsList.orEmpty().forEach { details ->
-                    SubscriptionTier.fromProductId(details.productId)?.let { tier ->
-                        foundDetails[tier] = details
-                    }
-                }
-            }
-        }
-
-        if (inAppProducts.isNotEmpty()) {
-            val params = QueryProductDetailsParams.newBuilder()
-                .setProductList(inAppProducts)
                 .build()
             val result = billingClient.queryProductDetails(params)
             if (result.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
@@ -172,22 +149,6 @@ class PlayBillingClientManager(
             val details = foundDetails[tier]
             if (details == null) {
                 BillingCatalogOffer(tier = tier)
-            } else if (tier.isOneTime) {
-                val offer = details.oneTimePurchaseOfferDetails
-                val price = offer?.formattedPrice ?: tier.fallbackPriceLabel
-                val minor = if (offer != null && offer.priceAmountMicros > 0L) {
-                    MoneyMinorUnits.fromMicros(offer.priceAmountMicros, offer.priceCurrencyCode)
-                } else {
-                    tier.defaultPrice
-                }
-                BillingCatalogOffer(
-                    tier = tier,
-                    formattedPrice = price,
-                    priceMinor = minor,
-                    isLivePlayPrice = true,
-                    offerToken = null,
-                    hasPlayProductDetails = true
-                )
             } else {
                 val subOffer = details.subscriptionOfferDetails?.firstOrNull()
                 val lastPhase = subOffer?.pricingPhases?.pricingPhaseList?.lastOrNull()
@@ -225,7 +186,7 @@ class PlayBillingClientManager(
             return BillingLaunchResult.Error("Select a paid plan to subscribe.")
         }
 
-        // Guardrail 3.3: Prevent duplicate subscription purchases on already-active tier or Lifetime Pass
+        // Guardrail 3.3: Prevent duplicate subscription purchases on already-active recurring tier
         if (currentEntitlement != null) {
             when (val guard = SubscriptionStateMachine.checkDoubleSubscription(currentEntitlement, tier)) {
                 is DoubleSubscriptionCheckResult.Blocked -> {
@@ -250,14 +211,11 @@ class PlayBillingClientManager(
             )
         }
 
+        val offerToken = details.subscriptionOfferDetails?.firstOrNull()?.offerToken
+            ?: return BillingLaunchResult.FallbackToLocalPreview("Subscription offer token unavailable.")
         val productParamsBuilder = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(details)
-
-        if (!tier.isOneTime) {
-            val offerToken = details.subscriptionOfferDetails?.firstOrNull()?.offerToken
-                ?: return BillingLaunchResult.FallbackToLocalPreview("Subscription offer token unavailable.")
-            productParamsBuilder.setOfferToken(offerToken)
-        }
+            .setOfferToken(offerToken)
 
         val flowParams = BillingFlowParams.newBuilder()
             .setProductDetailsParamsList(listOf(productParamsBuilder.build()))
@@ -308,18 +266,10 @@ class PlayBillingClientManager(
                 .setProductType(BillingClient.ProductType.SUBS)
                 .build()
         )
-        val inAppResult = billingClient.queryPurchasesAsync(
-            QueryPurchasesParams.newBuilder()
-                .setProductType(BillingClient.ProductType.INAPP)
-                .build()
-        )
-        val allPurchases = buildList {
-            if (subsResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                addAll(subsResult.purchasesList)
-            }
-            if (inAppResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                addAll(inAppResult.purchasesList)
-            }
+        val allPurchases = if (subsResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+            subsResult.purchasesList
+        } else {
+            emptyList()
         }
 
         var restoredCount = 0
@@ -349,6 +299,15 @@ class PlayBillingClientManager(
 
     private suspend fun processPurchase(purchase: Purchase): Boolean {
         if (purchase.purchaseState != Purchase.PurchaseState.PURCHASED) {
+            return false
+        }
+        if (purchase.products.any { it.contains("lifetime", ignoreCase = true) }) {
+            subscriptionRepository.recordGuardrailAuditEvent(
+                verdict = AuditVerdict.ILLEGAL_TRANSITION,
+                eventType = "LIFETIME_SKU_REJECTED",
+                note = "Rejected unsupported lifetime product purchase.",
+                tier = SubscriptionTier.FREE
+            )
             return false
         }
         val matchedTier = purchase.products

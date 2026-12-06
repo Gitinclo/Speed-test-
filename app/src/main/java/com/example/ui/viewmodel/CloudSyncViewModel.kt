@@ -296,6 +296,12 @@ class CloudSyncViewModel(
                             bytesReceived = result.bytesReceived,
                             serverRegion = resp.region
                         )
+                        if (resp.authoritativeTier.contains("LIFETIME", ignoreCase = true)) {
+                            subscriptionRepository.resetToFree(source = EntitlementSource.GOOGLE_PLAY)
+                            transientStatus.value = CloudSyncStatus.ERROR
+                            transientBanner.value = "Rejected unsupported lifetime entitlement; reset to Free." to true
+                            return@launch
+                        }
                         if (resp.verified && !CloudControlPlaneClient.isValidServerSignatureHex(resp.serverSignatureHex)) {
                             transientStatus.value = CloudSyncStatus.ERROR
                             transientBanner.value = "Rejected billing verification: malformed server signature." to true
@@ -303,6 +309,12 @@ class CloudSyncViewModel(
                         }
                         if (resp.verified && resp.serverEventId.isNotBlank()) {
                             applyVerifiedServerEntitlement(resp.authoritativeTier, resp.authoritativeStatus, resp.expiresAtMillis, resp.serverEventId, resp.serverTimestampMillis)
+                        } else if (
+                            !resp.verified &&
+                            resp.authoritativeTier == SubscriptionTier.FREE.name &&
+                            resp.message.contains("lifetime", ignoreCase = true)
+                        ) {
+                            subscriptionRepository.resetToFree(source = EntitlementSource.GOOGLE_PLAY)
                         }
                         transientStatus.value = CloudSyncStatus.SYNCED
                         transientBanner.value = summary to false
@@ -329,7 +341,11 @@ class CloudSyncViewModel(
         serverEventId: String,
         serverTimestampMillis: Long
     ) {
-        val tier = SubscriptionTier.entries.firstOrNull { it.name == tierName } ?: SubscriptionTier.FREE
+        if (tierName.contains("LIFETIME", ignoreCase = true)) {
+            subscriptionRepository.resetToFree(source = EntitlementSource.GOOGLE_PLAY)
+            return
+        }
+        val tier = SubscriptionTier.entries.firstOrNull { it.name == tierName } ?: return
         val targetStatus = SubscriptionStatus.entries.firstOrNull { it.name == statusName } ?: return
         val eventType = when (targetStatus) {
             SubscriptionStatus.ACTIVE -> BillingEventType.RENEWED

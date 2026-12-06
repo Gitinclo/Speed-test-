@@ -311,7 +311,7 @@ fun SubscriptionPaywallScreen(
                 }
             }
 
-            // Exact Minor-Unit Upgrade Proration Preview (when upgrading Monthly -> Annual/Lifetime)
+            // Exact Minor-Unit Upgrade Proration Preview (when upgrading Monthly -> Annual)
             uiState.upgradeProrationQuote?.let { quote ->
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -613,9 +613,8 @@ private fun PlanOfferCard(
     isCurrentActive: Boolean,
     onClick: () -> Unit
 ) {
-    val accent = when {
-        offer.tier == SubscriptionTier.PRO_ANNUAL -> ElectricCyan
-        offer.tier == SubscriptionTier.LIFETIME_PASS -> AmberPulse
+    val accent = when (offer.tier) {
+        SubscriptionTier.PRO_ANNUAL -> ElectricCyan
         else -> SignalEmerald
     }
     Column(

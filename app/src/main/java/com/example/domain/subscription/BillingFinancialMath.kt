@@ -164,7 +164,7 @@ object BillingFinancialMath {
             "Proration requires matching currencies"
         }
         val clampedRemaining = remainingDays.coerceIn(0, totalPeriodDays)
-        val creditMinor = if (fromTier.isPaidTier && !fromTier.isOneTime && clampedRemaining > 0) {
+        val creditMinor = if (fromTier.isPaidTier && clampedRemaining > 0) {
             BigDecimal.valueOf(fromPrice.amountMinor)
                 .multiply(BigDecimal.valueOf(clampedRemaining.toLong()))
                 .divide(BigDecimal.valueOf(totalPeriodDays.toLong()), 0, RoundingMode.HALF_EVEN)

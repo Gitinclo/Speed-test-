@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createControlPlaneServer } from "../server.mjs";
 import { FirestoreRestControlPlaneStore } from "../lib/firestoreStore.mjs";
+import { ControlPlaneStore } from "../lib/store.mjs";
 import { createStructuredLogger } from "../lib/logger.mjs";
 import { assertSafePublicHttpsUrl, hmacSha256Hex, sha256Hex } from "../lib/security.mjs";
 
@@ -906,7 +907,7 @@ test("FirestoreRestControlPlaneStore shares keys, telemetry, entitlements, and a
             subscriptionNotification: {
               notificationType: 4,
               purchaseToken: "multi-replica-play-token",
-              subscriptionId: "pulsenet_pro_lifetime"
+              subscriptionId: "pulsenet_pro_annual"
             }
           })
         ).toString("base64")
@@ -948,7 +949,7 @@ test("FirestoreRestControlPlaneStore shares keys, telemetry, entitlements, and a
     assert.equal(verifyB.status, 200);
     const verifyJson = await verifyB.json();
     assert.equal(verifyJson.verified, true);
-    assert.equal(verifyJson.authoritativeTier, "PRO_LIFETIME");
+    assert.equal(verifyJson.authoritativeTier, "PRO_ANNUAL");
 
     // Firestore 503 outage returns controlled 500 and emits structured JSON error log
     backend.triggerNextFailure();
@@ -1496,5 +1497,120 @@ test("GET /v1/sync/telemetry emits private per-device ETag and returns 304 Not M
     await srv.close();
   }
 });
+
+test("permanently rejects lifetime SKUs on RTDN and resets legacy PRO_LIFETIME records to FREE on verify", async () => {
+  const keyId = "dev_lifetime_block_1";
+  const deviceKey = Buffer.alloc(32, 0x55);
+  const rtdnToken = "rtdn_secret_lifetime_block_test";
+  const store = new ControlPlaneStore({
+    initialDeviceKeys: new Map([[keyId, deviceKey]])
+  });
+
+  // Seed a legacy stored PRO_LIFETIME entitlement directly in the store
+  const legacyTokenHash = `tok#${sha256Hex("legacy-lifetime-purchase-token").slice(0, 12)}`;
+  store.entitlementsByTokenHash.set(legacyTokenHash, {
+    purchaseTokenHash: legacyTokenHash,
+    authoritativeTier: "PRO_LIFETIME",
+    authoritativeStatus: "ACTIVE",
+    expiresAtMillis: null,
+    eventTimeMillis: 1733300600000,
+    lastMessageId: "legacy-lifetime-msg-1"
+  });
+
+  const srv = await startTestServer({
+    store,
+    rtdnWebhookToken: rtdnToken,
+    allowedPackageName: "com.aistudio.pulsenet.kxwrmq"
+  });
+
+  try {
+    // 1. RTDN with pulsenet_pro_lifetime is rejected with HTTP 400
+    for (const blockedSku of ["pulsenet_pro_lifetime", "pulsenet_lifetime_pass"]) {
+      const rtdnRes = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${rtdnToken}` },
+        body: JSON.stringify({
+          message: {
+            messageId: `blocked-${blockedSku}`,
+            data: Buffer.from(
+              JSON.stringify({
+                packageName: "com.aistudio.pulsenet.kxwrmq",
+                eventTimeMillis: 1733300700000,
+                subscriptionNotification: {
+                  notificationType: 4,
+                  purchaseToken: `tok-${blockedSku}`,
+                  subscriptionId: blockedSku
+                }
+              })
+            ).toString("base64")
+          }
+        })
+      });
+      assert.equal(rtdnRes.status, 400);
+    }
+
+    // 2. RTDN oneTimeProductNotification is rejected with HTTP 400
+    const oneTimeRes = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${rtdnToken}` },
+      body: JSON.stringify({
+        message: {
+          messageId: "blocked-onetime-1",
+          data: Buffer.from(
+            JSON.stringify({
+              packageName: "com.aistudio.pulsenet.kxwrmq",
+              eventTimeMillis: 1733300800000,
+              oneTimeProductNotification: {
+                notificationType: 1,
+                purchaseToken: "tok-onetime",
+                sku: "pulsenet_lifetime_pass"
+              }
+            })
+          ).toString("base64")
+        }
+      })
+    });
+    assert.equal(oneTimeRes.status, 400);
+
+    // 3. Direct store.applyPlayRtdn also rejects lifetime SKUs
+    const directOutcome = await store.applyPlayRtdn({
+      messageId: "direct-lifetime-1",
+      purchaseTokenHash: "tok#direct123456",
+      notificationType: 4,
+      subscriptionId: "pulsenet_pro_lifetime"
+    });
+    assert.equal(directOutcome.applied, false);
+
+    // 4. POST /v1/billing/verify resets legacy PRO_LIFETIME record to FREE (verified: false)
+    const verifyBody = JSON.stringify({
+      deviceKeyId: keyId,
+      currentTier: "LIFETIME_PASS",
+      purchaseTokenHash: legacyTokenHash
+    });
+    const verifyRes = await fetch(`${srv.baseUrl}/v1/billing/verify`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/billing/verify",
+        rawBody: verifyBody,
+        keyId,
+        keyBytes: deviceKey,
+        timestampMs: Date.now(),
+        nonce: "verify-legacy-lifetime-001"
+      }),
+      body: verifyBody
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifyJson = await verifyRes.json();
+    assert.equal(verifyJson.verified, false);
+    assert.equal(verifyJson.authoritativeTier, "FREE");
+    assert.equal(verifyJson.authoritativeStatus, "FREE");
+    assert.equal(verifyJson.expiresAtMillis, null);
+    assert.match(verifyJson.message, /lifetime/i);
+  } finally {
+    await srv.close();
+  }
+});
+
 
 

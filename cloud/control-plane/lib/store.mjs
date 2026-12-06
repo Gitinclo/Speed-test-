@@ -17,16 +17,40 @@ export const PLAY_NOTIFICATION_TO_STATUS = new Map([
 
 export const ALLOWED_SUBSCRIPTION_IDS = new Set([
   "pulsenet_pro_monthly",
-  "pulsenet_pro_annual",
-  "pulsenet_pro_lifetime"
+  "pulsenet_pro_annual"
+]);
+
+export const ALLOWED_RECURRING_TIERS = new Set([
+  "FREE",
+  "PRO_MONTHLY",
+  "PRO_ANNUAL"
 ]);
 
 export function mapSubscriptionIdToTier(subscriptionId) {
-  const lower = String(subscriptionId ?? "").toLowerCase();
-  if (lower.includes("lifetime")) return "PRO_LIFETIME";
-  if (lower.includes("annual") || lower.includes("year")) return "PRO_ANNUAL";
-  if (lower.includes("month")) return "PRO_MONTHLY";
-  return "PRO_ANNUAL";
+  const normalized = String(subscriptionId ?? "").trim().toLowerCase();
+  if (!normalized || normalized.includes("lifetime") || !ALLOWED_SUBSCRIPTION_IDS.has(normalized)) {
+    return null;
+  }
+  if (normalized === "pulsenet_pro_annual") return "PRO_ANNUAL";
+  if (normalized === "pulsenet_pro_monthly") return "PRO_MONTHLY";
+  return null;
+}
+
+export function normalizeAuthoritativeEntitlement(record) {
+  if (!record || typeof record !== "object") {
+    return null;
+  }
+  const tier = String(record.authoritativeTier ?? "FREE").trim().toUpperCase();
+  if (tier.includes("LIFETIME") || !ALLOWED_RECURRING_TIERS.has(tier)) {
+    return {
+      ...record,
+      authoritativeTier: "FREE",
+      authoritativeStatus: "FREE",
+      expiresAtMillis: null,
+      legacyLifetimeReset: true
+    };
+  }
+  return record;
 }
 
 export function sanitizeTelemetryRecord(raw) {
@@ -185,6 +209,14 @@ export class ControlPlaneStore {
       return { applied: false, reason: `Unsupported notificationType: ${notificationType}` };
     }
 
+    const tier = mapSubscriptionIdToTier(subscriptionId);
+    if (!tier) {
+      return {
+        applied: false,
+        reason: `Unsupported or lifetime subscriptionId rejected: ${subscriptionId || "(empty)"}`
+      };
+    }
+
     const existing = this.entitlementsByTokenHash.get(purchaseTokenHash);
     if (existing && eventTimeMillis < existing.eventTimeMillis) {
       return {
@@ -194,7 +226,6 @@ export class ControlPlaneStore {
       };
     }
 
-    const tier = mapSubscriptionIdToTier(subscriptionId);
     const updated = {
       purchaseTokenHash,
       authoritativeTier: mappedStatus === "EXPIRED" || mappedStatus === "REVOKED" ? "FREE" : tier,
@@ -209,6 +240,6 @@ export class ControlPlaneStore {
   }
 
   async getAuthoritativeEntitlement(purchaseTokenHash) {
-    return this.entitlementsByTokenHash.get(purchaseTokenHash) ?? null;
+    return normalizeAuthoritativeEntitlement(this.entitlementsByTokenHash.get(purchaseTokenHash) ?? null);
   }
 }

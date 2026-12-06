@@ -1,6 +1,7 @@
 import {
   PLAY_NOTIFICATION_TO_STATUS,
   mapSubscriptionIdToTier,
+  normalizeAuthoritativeEntitlement,
   sanitizeTelemetryRecord
 } from "./store.mjs";
 import { sha256Hex } from "./security.mjs";
@@ -241,6 +242,13 @@ export class FirestoreRestControlPlaneStore {
     if (!mappedStatus) {
       return { applied: false, reason: `Unsupported notificationType: ${notificationType}` };
     }
+    const tier = mapSubscriptionIdToTier(subscriptionId);
+    if (!tier) {
+      return {
+        applied: false,
+        reason: `Unsupported or lifetime subscriptionId rejected: ${subscriptionId || "(empty)"}`
+      };
+    }
 
     // Atomic cross-replica deduplication of RTDN messageId via create-only POST
     const rtdnDocId = sha256Hex(String(messageId)).slice(0, 48);
@@ -273,7 +281,6 @@ export class FirestoreRestControlPlaneStore {
       };
     }
 
-    const tier = mapSubscriptionIdToTier(subscriptionId);
     const updated = {
       purchaseTokenHash,
       authoritativeTier: mappedStatus === "EXPIRED" || mappedStatus === "REVOKED" ? "FREE" : tier,
@@ -326,7 +333,7 @@ export class FirestoreRestControlPlaneStore {
     const doc = await res.json();
     const f = doc?.fields;
     if (!f) return null;
-    return {
+    return normalizeAuthoritativeEntitlement({
       purchaseTokenHash: String(f.purchaseTokenHash?.stringValue ?? purchaseTokenHash),
       authoritativeTier: String(f.authoritativeTier?.stringValue ?? "FREE"),
       authoritativeStatus: String(f.authoritativeStatus?.stringValue ?? "FREE"),
@@ -334,7 +341,7 @@ export class FirestoreRestControlPlaneStore {
         f.expiresAtMillis?.integerValue !== undefined ? Number(f.expiresAtMillis.integerValue) : null,
       eventTimeMillis: Number(f.eventTimeMillis?.integerValue ?? 0),
       lastMessageId: String(f.lastMessageId?.stringValue ?? "")
-    };
+    });
   }
 }
 

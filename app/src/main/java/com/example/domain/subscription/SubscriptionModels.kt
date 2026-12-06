@@ -15,8 +15,7 @@ enum class SubscriptionTier(
     val defaultCurrencyCode: String,
     val billingPeriodDays: Int,
     val billingCadenceLabel: String,
-    val highlightBadge: String?,
-    val isOneTime: Boolean
+    val highlightBadge: String?
 ) {
     FREE(
         productId = null,
@@ -27,8 +26,7 @@ enum class SubscriptionTier(
         defaultCurrencyCode = MoneyMinorUnits.DEFAULT_CURRENCY,
         billingPeriodDays = 0,
         billingCadenceLabel = "Forever free core",
-        highlightBadge = null,
-        isOneTime = false
+        highlightBadge = null
     ),
     PRO_MONTHLY(
         productId = "pulsenet_pro_monthly",
@@ -39,8 +37,7 @@ enum class SubscriptionTier(
         defaultCurrencyCode = MoneyMinorUnits.DEFAULT_CURRENCY,
         billingPeriodDays = 30,
         billingCadenceLabel = "per month • cancel anytime",
-        highlightBadge = null,
-        isOneTime = false
+        highlightBadge = null
     ),
     PRO_ANNUAL(
         productId = "pulsenet_pro_annual",
@@ -51,20 +48,7 @@ enum class SubscriptionTier(
         defaultCurrencyCode = MoneyMinorUnits.DEFAULT_CURRENCY,
         billingPeriodDays = 365,
         billingCadenceLabel = "per year ($2.50/mo)",
-        highlightBadge = "BEST VALUE • SAVE 37%",
-        isOneTime = false
-    ),
-    LIFETIME_PASS(
-        productId = "pulsenet_lifetime_pass",
-        displayName = "Lifetime Pass",
-        shortBadge = "LIFETIME",
-        fallbackPriceLabel = "$59.99",
-        defaultPriceMinor = 5999L,
-        defaultCurrencyCode = MoneyMinorUnits.DEFAULT_CURRENCY,
-        billingPeriodDays = 0,
-        billingCadenceLabel = "one-time purchase • no renewal",
-        highlightBadge = "ONE-TIME UNLOCK",
-        isOneTime = true
+        highlightBadge = "BEST VALUE • SAVE 37%"
     );
 
     val isPaidTier: Boolean
@@ -74,10 +58,15 @@ enum class SubscriptionTier(
         get() = MoneyMinorUnits(defaultPriceMinor, defaultCurrencyCode)
 
     companion object {
-        val paidTiers: List<SubscriptionTier> = listOf(PRO_ANNUAL, PRO_MONTHLY, LIFETIME_PASS)
+        val paidTiers: List<SubscriptionTier> = listOf(PRO_ANNUAL, PRO_MONTHLY)
 
-        fun fromProductId(productId: String?): SubscriptionTier? =
-            entries.firstOrNull { it.productId != null && it.productId == productId }
+        fun fromProductId(productId: String?): SubscriptionTier? {
+            val clean = productId?.trim().orEmpty()
+            if (clean.isEmpty() || clean.contains("lifetime", ignoreCase = true)) {
+                return null
+            }
+            return entries.firstOrNull { it.productId != null && it.productId == clean }
+        }
     }
 }
 
@@ -152,14 +141,14 @@ data class EntitlementState(
     val revocationReason: String? = null
 ) {
     fun isOfflineGraceExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
-        if (!tier.isPaidTier || tier.isOneTime) return false
+        if (!tier.isPaidTier) return false
         if (lastVerifiedAtMillis <= 0L) return false
         val windowMillis = offlineGraceHours.coerceAtLeast(1) * ONE_HOUR_MILLIS
         return (nowMillis - lastVerifiedAtMillis) > windowMillis
     }
 
     fun offlineGraceRemainingMillis(nowMillis: Long = System.currentTimeMillis()): Long? {
-        if (!tier.isPaidTier || tier.isOneTime || lastVerifiedAtMillis <= 0L) return null
+        if (!tier.isPaidTier || lastVerifiedAtMillis <= 0L) return null
         val windowMillis = offlineGraceHours.coerceAtLeast(1) * ONE_HOUR_MILLIS
         val elapsed = (nowMillis - lastVerifiedAtMillis).coerceAtLeast(0L)
         return (windowMillis - elapsed).coerceAtLeast(0L)
@@ -171,12 +160,9 @@ data class EntitlementState(
         return when (status) {
             SubscriptionStatus.ACTIVE -> true
             SubscriptionStatus.TRIALING,
-            SubscriptionStatus.GRACE_PERIOD -> {
-                expiresAtMillis == null || expiresAtMillis > nowMillis
-            }
+            SubscriptionStatus.GRACE_PERIOD,
             SubscriptionStatus.CANCELED -> {
-                if (tier.isOneTime) true
-                else expiresAtMillis == null || expiresAtMillis > nowMillis
+                expiresAtMillis == null || expiresAtMillis > nowMillis
             }
             SubscriptionStatus.FREE,
             SubscriptionStatus.PAST_DUE,
@@ -403,21 +389,6 @@ object SubscriptionStateMachine {
             else -> if (currentState.tier.isPaidTier) currentState.tier else event.tier
         }
 
-        if (effectiveTier.isOneTime && (
-                targetStatus == SubscriptionStatus.TRIALING ||
-                    targetStatus == SubscriptionStatus.GRACE_PERIOD ||
-                    targetStatus == SubscriptionStatus.PAST_DUE ||
-                    targetStatus == SubscriptionStatus.PAUSED ||
-                    targetStatus == SubscriptionStatus.EXPIRED
-                )
-        ) {
-            return StateTransitionResult.InvalidTransition(
-                currentState = currentState,
-                event = event,
-                reason = "One-time Lifetime Pass cannot enter recurring billing status ${targetStatus.canonicalName}"
-            )
-        }
-
         val allowedTargets = allowedTransitions[currentState.status].orEmpty()
         if (targetStatus !in allowedTargets) {
             return StateTransitionResult.InvalidTransition(
@@ -440,7 +411,6 @@ object SubscriptionStateMachine {
             source = if (targetStatus == SubscriptionStatus.FREE) EntitlementSource.NONE else event.source,
             expiresAtMillis = when {
                 targetStatus == SubscriptionStatus.FREE || targetStatus == SubscriptionStatus.REVOKED -> null
-                effectiveTier.isOneTime -> null
                 else -> event.expiresAtMillis ?: currentState.expiresAtMillis
             },
             lastEventIdempotencyKey = cleanKey,
@@ -458,8 +428,7 @@ object SubscriptionStateMachine {
     }
 
     /**
-     * Guardrail 3.3: Prevents duplicate active purchases of the same tier or redundant recurring
-     * subscriptions when the user already owns a Lifetime Pass.
+     * Guardrail 3.3: Prevents duplicate active purchases of the same recurring subscription tier.
      */
     fun checkDoubleSubscription(
         currentState: EntitlementState,
@@ -470,11 +439,6 @@ object SubscriptionStateMachine {
             return DoubleSubscriptionCheckResult.Blocked("Select a paid plan to subscribe.")
         }
         if (currentState.hasProAccess(nowMillis)) {
-            if (currentState.tier == SubscriptionTier.LIFETIME_PASS) {
-                return DoubleSubscriptionCheckResult.Blocked(
-                    "Lifetime Pass is already active on this device—no additional purchase needed."
-                )
-            }
             if (currentState.tier == requestedTier &&
                 (currentState.status == SubscriptionStatus.ACTIVE || currentState.status == SubscriptionStatus.TRIALING)
             ) {
@@ -494,7 +458,7 @@ object SubscriptionStateMachine {
         currentState: EntitlementState,
         nowMillis: Long = System.currentTimeMillis()
     ): BillingEvent? {
-        if (!currentState.tier.isPaidTier || currentState.tier.isOneTime) return null
+        if (!currentState.tier.isPaidTier) return null
         val expiresAt = currentState.expiresAtMillis ?: return null
         val expirable = currentState.status == SubscriptionStatus.TRIALING ||
             currentState.status == SubscriptionStatus.GRACE_PERIOD ||

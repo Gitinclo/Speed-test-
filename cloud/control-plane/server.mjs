@@ -539,15 +539,28 @@ export function createControlPlaneServer(options = {}) {
 
         // POST /v1/billing/verify
         const purchaseTokenHash = String(body.purchaseTokenHash ?? "").trim();
+        const presentedTier = String(body.currentTier ?? "").trim().toUpperCase();
         const authoritative = await store.getAuthoritativeEntitlement(purchaseTokenHash);
         const now = nowProvider();
         const eventId = authoritative?.lastMessageId ?? `verify_${crypto.randomBytes(6).toString("hex")}`;
-        const authoritativeTier = authoritative?.authoritativeTier ?? "FREE";
-        const authoritativeStatus = authoritative?.authoritativeStatus ?? "FREE";
-        const expiresAtMillis = authoritative?.expiresAtMillis ?? null;
-        const verified = Boolean(authoritative);
+        const legacyLifetimeReset = Boolean(authoritative?.legacyLifetimeReset);
+        const authoritativeTier = legacyLifetimeReset ? "FREE" : (authoritative?.authoritativeTier ?? "FREE");
+        const authoritativeStatus = legacyLifetimeReset ? "FREE" : (authoritative?.authoritativeStatus ?? "FREE");
+        const expiresAtMillis = legacyLifetimeReset ? null : (authoritative?.expiresAtMillis ?? null);
+        const verified = Boolean(authoritative) && !legacyLifetimeReset;
         const canonicalReply = `${verified}|${authoritativeTier}|${authoritativeStatus}|${expiresAtMillis ?? 0}|${eventId}|${now}`;
         const serverSignatureHex = hmacSha256Hex(canonicalReply, billingSigningSecret);
+
+        let message;
+        if (legacyLifetimeReset) {
+          message = "Legacy lifetime entitlement has been permanently revoked and reset to FREE.";
+        } else if (!verified && presentedTier.includes("LIFETIME")) {
+          message = "Lifetime Pass is permanently unsupported; entitlement reset to FREE.";
+        } else if (verified) {
+          message = `Authoritative Play entitlement confirmed (${authoritativeTier} / ${authoritativeStatus}).`;
+        } else {
+          message = "No server-side Play RTDN record found for this purchase token hash yet.";
+        }
 
         return sendJson(res, 200, requestId, {
           verified,
@@ -558,9 +571,7 @@ export function createControlPlaneServer(options = {}) {
           serverTimestampMillis: now,
           serverSignatureHex,
           region: `${region} (Mumbai)`,
-          message: verified
-            ? `Authoritative Play entitlement confirmed (${authoritativeTier} / ${authoritativeStatus}).`
-            : "No server-side Play RTDN record found for this purchase token hash yet."
+          message
         });
       }
 
@@ -619,6 +630,13 @@ export function createControlPlaneServer(options = {}) {
           });
         }
 
+        if (rtdn?.oneTimeProductNotification) {
+          logger.warn("rtdn_onetime_rejected", { requestId });
+          return sendJson(res, 400, requestId, {
+            error: "One-time / lifetime products are permanently unsupported."
+          });
+        }
+
         const sub = rtdn?.subscriptionNotification;
         if (!sub?.purchaseToken || !sub?.notificationType) {
           return sendJson(res, 200, requestId, {
@@ -628,10 +646,10 @@ export function createControlPlaneServer(options = {}) {
         }
 
         const subscriptionId = String(sub.subscriptionId ?? "").trim();
-        if (!allowedSubscriptionIds.has(subscriptionId)) {
+        if (!allowedSubscriptionIds.has(subscriptionId) || subscriptionId.toLowerCase().includes("lifetime")) {
           logger.warn("rtdn_sku_rejected", { requestId, subscriptionId: subscriptionId || "missing" });
           return sendJson(res, 400, requestId, {
-            error: `Unrecognized Play subscriptionId: ${subscriptionId || "(empty)"}`
+            error: `Unrecognized or unsupported Play subscriptionId: ${subscriptionId || "(empty)"}`
           });
         }
 

@@ -182,7 +182,6 @@ fun GuardrailStatusPanel(
 
                     val graceRemaining = entitlement.offlineGraceRemainingMillis(nowMillis)
                     val graceValue = when {
-                        entitlement.tier.isOneTime && entitlement.hasProAccess(nowMillis) -> "Lifetime Exempt"
                         isOfflineLocked -> "Expired (Locked)"
                         graceRemaining != null -> {
                             val hrs = graceRemaining / (60L * 60L * 1000L)

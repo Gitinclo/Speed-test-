@@ -168,15 +168,18 @@ class PulseNetGuardrailsTest {
         assertTrue(state.isOfflineGraceExpired(nowMillis = seventyThreeHoursLater))
         assertFalse(state.hasProAccess(nowMillis = seventyThreeHoursLater))
 
-        // Lifetime Pass is exempt from 72h recurring offline expiry
-        val lifetimeState = EntitlementState(
-            tier = SubscriptionTier.LIFETIME_PASS,
+        // All paid tiers are recurring and enforce 72h offline grace; lifetime SKUs are rejected
+        assertEquals(listOf(SubscriptionTier.PRO_ANNUAL, SubscriptionTier.PRO_MONTHLY), SubscriptionTier.paidTiers)
+        assertNull(SubscriptionTier.fromProductId("pulsenet_lifetime_pass"))
+        assertNull(SubscriptionTier.fromProductId("pulsenet_pro_lifetime"))
+        val monthlyState = EntitlementState(
+            tier = SubscriptionTier.PRO_MONTHLY,
             status = SubscriptionStatus.ACTIVE,
             source = EntitlementSource.GOOGLE_PLAY,
             lastVerifiedAtMillis = 50_000L
         )
-        assertFalse(lifetimeState.isOfflineGraceExpired(nowMillis = seventyThreeHoursLater))
-        assertTrue(lifetimeState.hasProAccess(nowMillis = seventyThreeHoursLater))
+        assertTrue(monthlyState.isOfflineGraceExpired(nowMillis = seventyThreeHoursLater))
+        assertFalse(monthlyState.hasProAccess(nowMillis = seventyThreeHoursLater))
 
         // 5. Immediate REVOKED_REFUND override works even if timestamp is older
         val refund = BillingEvent(
@@ -210,14 +213,15 @@ class PulseNetGuardrailsTest {
             SubscriptionStateMachine.checkDoubleSubscription(activeMonthly, SubscriptionTier.PRO_ANNUAL, 15_000L)
                 is DoubleSubscriptionCheckResult.Allowed
         )
-        // Lifetime Pass blocks any recurring purchase
-        val lifetime = EntitlementState(
-            tier = SubscriptionTier.LIFETIME_PASS,
+        // Active Pro Annual blocks duplicate Pro Annual purchase
+        val activeAnnual = EntitlementState(
+            tier = SubscriptionTier.PRO_ANNUAL,
             status = SubscriptionStatus.ACTIVE,
-            source = EntitlementSource.GOOGLE_PLAY
+            source = EntitlementSource.GOOGLE_PLAY,
+            lastVerifiedAtMillis = 10_000L
         )
         assertTrue(
-            SubscriptionStateMachine.checkDoubleSubscription(lifetime, SubscriptionTier.PRO_ANNUAL, 15_000L)
+            SubscriptionStateMachine.checkDoubleSubscription(activeAnnual, SubscriptionTier.PRO_ANNUAL, 15_000L)
                 is DoubleSubscriptionCheckResult.Blocked
         )
 

@@ -160,7 +160,7 @@ components:
           type: boolean
         authoritativeTier:
           type: string
-          enum: [FREE, PRO_MONTHLY, PRO_ANNUAL, PRO_LIFETIME]
+          enum: [FREE, PRO_MONTHLY, PRO_ANNUAL]
         authoritativeStatus:
           type: string
           enum: [FREE, ACTIVE, GRACE_PERIOD, PAST_DUE, PAUSED, CANCELED, EXPIRED, REVOKED]
