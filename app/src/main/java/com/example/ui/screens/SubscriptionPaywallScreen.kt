@@ -615,6 +615,7 @@ private fun PlanOfferCard(
 ) {
     val accent = when (offer.tier) {
         SubscriptionTier.PRO_ANNUAL -> ElectricCyan
+        SubscriptionTier.ENTERPRISE_MONTHLY -> AmberPulse
         else -> SignalEmerald
     }
     Column(

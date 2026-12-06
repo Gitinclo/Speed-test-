@@ -254,7 +254,8 @@ class SubscriptionRepository(
         val current = getCurrentEntitlement()
         val safeTimestamp = maxOf(nowMillis, current.lastUpdatedMillis + 1L)
         val expiresAt = when (tier) {
-            SubscriptionTier.PRO_MONTHLY -> safeTimestamp + THIRTY_DAYS_MS
+            SubscriptionTier.PRO_MONTHLY,
+            SubscriptionTier.ENTERPRISE_MONTHLY -> safeTimestamp + THIRTY_DAYS_MS
             SubscriptionTier.PRO_ANNUAL -> safeTimestamp + ONE_YEAR_MS
             SubscriptionTier.FREE -> null
         }
@@ -286,7 +287,7 @@ class SubscriptionRepository(
         }
         // Ensure we have a recurring tier when simulating recurring lifecycle states from FREE
         val activeTier = when {
-            current.tier == SubscriptionTier.PRO_MONTHLY || current.tier == SubscriptionTier.PRO_ANNUAL -> current.tier
+            current.tier.isPaidTier -> current.tier
             else -> SubscriptionTier.PRO_ANNUAL
         }
 

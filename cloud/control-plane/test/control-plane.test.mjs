@@ -1612,5 +1612,250 @@ test("permanently rejects lifetime SKUs on RTDN and resets legacy PRO_LIFETIME r
   }
 });
 
+test("enforces tenant-isolated scoped API keys, signed webhooks with replay defense, metered quotas, Enterprise RTDN, and hash-chained audit logs", async () => {
+  const keyA = "tenant_alpha_dev";
+  const keyBytesA = Buffer.alloc(32, 0x31);
+  const keyB = "tenant_beta_dev";
+  const keyBytesB = Buffer.alloc(32, 0x42);
+  const rtdnToken = "rtdn_enterprise_test_secret";
+
+  const srv = await startTestServer({
+    registeredDeviceKeys: new Map([
+      [keyA, keyBytesA],
+      [keyB, keyBytesB]
+    ]),
+    rtdnWebhookToken: rtdnToken,
+    allowedPackageName: "com.aistudio.pulsenet.kxwrmq"
+  });
+
+  try {
+    // 1. Enterprise Monthly recurring RTDN is accepted cleanly
+    const entRtdnRes = await fetch(`${srv.baseUrl}/v1/billing/rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${rtdnToken}` },
+      body: JSON.stringify({
+        message: {
+          messageId: "ent-monthly-msg-1",
+          data: Buffer.from(
+            JSON.stringify({
+              packageName: "com.aistudio.pulsenet.kxwrmq",
+              eventTimeMillis: 1733300900000,
+              subscriptionNotification: {
+                notificationType: 4,
+                purchaseToken: "tok-enterprise-monthly-1",
+                subscriptionId: "pulsenet_enterprise_monthly"
+              }
+            })
+          ).toString("base64")
+        }
+      })
+    });
+    assert.equal(entRtdnRes.status, 200);
+    const entRtdnJson = await entRtdnRes.json();
+    assert.equal(entRtdnJson.applied, true);
+    assert.equal(entRtdnJson.entitlement.authoritativeTier, "ENTERPRISE_MONTHLY");
+
+    // 2. Tenant A issues a short-lived scoped API key (PRO tier) with usage:read + audit:read
+    const issueBody = JSON.stringify({
+      label: "CI Metrics Reader",
+      scopes: ["usage:read", "audit:read"],
+      ttlHours: 24,
+      planTier: "PRO"
+    });
+    const issueRes = await fetch(`${srv.baseUrl}/v1/integrations/keys`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/integrations/keys",
+        rawBody: issueBody,
+        keyId: keyA,
+        keyBytes: keyBytesA,
+        timestampMs: Date.now(),
+        nonce: "int-issue-1"
+      }),
+      body: issueBody
+    });
+    assert.equal(issueRes.status, 201);
+    const issued = await issueRes.json();
+    assert.ok(issued.plainSecretKey.startsWith("pn_live_"));
+
+    // 3. Scoped key can read usage & audit, but is blocked (403) from managing webhooks
+    const usageWithKey = await fetch(`${srv.baseUrl}/v1/integrations/usage`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${issued.plainSecretKey}` }
+    });
+    assert.equal(usageWithKey.status, 200);
+    const usageJson = await usageWithKey.json();
+    assert.equal(usageJson.planTier, "PRO");
+    assert.equal(usageJson.authKind, "scoped_api_key");
+
+    const scopeDenied = await fetch(`${srv.baseUrl}/v1/integrations/webhooks`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${issued.plainSecretKey}` }
+    });
+    assert.equal(scopeDenied.status, 403);
+
+    // 4. Tenant A rejects SSRF webhook URL (400), creates public HTTPS webhook (201)
+    const badWhBody = JSON.stringify({
+      name: "Metadata SSRF",
+      targetUrl: "https://169.254.169.254/latest",
+      events: ["speedtest.completed"]
+    });
+    const badWhRes = await fetch(`${srv.baseUrl}/v1/integrations/webhooks`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/integrations/webhooks",
+        rawBody: badWhBody,
+        keyId: keyA,
+        keyBytes: keyBytesA,
+        timestampMs: Date.now(),
+        nonce: "int-wh-bad-1"
+      }),
+      body: badWhBody
+    });
+    assert.equal(badWhRes.status, 400);
+
+    const goodWhBody = JSON.stringify({
+      name: "Ops Alert Hook",
+      targetUrl: "https://hooks.example.com/pulsenet",
+      events: ["speedtest.completed", "sla.breach.detected"]
+    });
+    const goodWhRes = await fetch(`${srv.baseUrl}/v1/integrations/webhooks`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/integrations/webhooks",
+        rawBody: goodWhBody,
+        keyId: keyA,
+        keyBytes: keyBytesA,
+        timestampMs: Date.now(),
+        nonce: "int-wh-good-1"
+      }),
+      body: goodWhBody
+    });
+    assert.equal(goodWhRes.status, 201);
+    const createdWh = await goodWhRes.json();
+    assert.ok(createdWh.plainSigningSecret.startsWith("whsec_"));
+
+    // 5. Sign & meter test webhook, verify HMAC-SHA256 (200), then reject replay (400)
+    const testPath = `/v1/integrations/webhooks/${createdWh.webhook.webhookId}/test`;
+    const testRes = await fetch(`${srv.baseUrl}${testPath}`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: testPath,
+        rawBody: "{}",
+        keyId: keyA,
+        keyBytes: keyBytesA,
+        timestampMs: Date.now(),
+        nonce: "int-wh-test-1"
+      }),
+      body: "{}"
+    });
+    assert.equal(testRes.status, 200);
+    const testJson = await testRes.json();
+    assert.equal(testJson.usage.webhookDeliveries, 1);
+
+    const verifyWhBody = JSON.stringify({
+      webhookId: createdWh.webhook.webhookId,
+      signatureHeader: testJson.envelope.signatureHeader,
+      idempotencyKey: testJson.envelope.idempotencyKey,
+      eventType: testJson.envelope.eventType,
+      payloadJson: testJson.envelope.payloadJson
+    });
+    const verifyOk = await fetch(`${srv.baseUrl}/v1/integrations/webhooks/verify`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/integrations/webhooks/verify",
+        rawBody: verifyWhBody,
+        keyId: keyA,
+        keyBytes: keyBytesA,
+        timestampMs: Date.now(),
+        nonce: "int-wh-verify-1"
+      }),
+      body: verifyWhBody
+    });
+    assert.equal(verifyOk.status, 200);
+    assert.equal((await verifyOk.json()).valid, true);
+
+    const verifyReplay = await fetch(`${srv.baseUrl}/v1/integrations/webhooks/verify`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/integrations/webhooks/verify",
+        rawBody: verifyWhBody,
+        keyId: keyA,
+        keyBytes: keyBytesA,
+        timestampMs: Date.now(),
+        nonce: "int-wh-verify-2"
+      }),
+      body: verifyWhBody
+    });
+    assert.equal(verifyReplay.status, 400);
+    assert.equal((await verifyReplay.json()).valid, false);
+
+    // 6. Strict cross-tenant isolation: Tenant B cannot delete Tenant A's webhook or revoke Tenant A's key
+    const delWhPath = `/v1/integrations/webhooks/${createdWh.webhook.webhookId}`;
+    const crossTenantDel = await fetch(`${srv.baseUrl}${delWhPath}`, {
+      method: "DELETE",
+      headers: buildSignedHeaders({
+        method: "DELETE",
+        path: delWhPath,
+        rawBody: "",
+        keyId: keyB,
+        keyBytes: keyBytesB,
+        timestampMs: Date.now(),
+        nonce: "int-cross-del-1"
+      })
+    });
+    assert.equal(crossTenantDel.status, 403);
+
+    // 7. Tenant A revokes its scoped key -> subsequent Bearer call immediately gets 401
+    const revokePath = `/v1/integrations/keys/${issued.key.keyId}`;
+    const revokeRes = await fetch(`${srv.baseUrl}${revokePath}`, {
+      method: "DELETE",
+      headers: buildSignedHeaders({
+        method: "DELETE",
+        path: revokePath,
+        rawBody: "",
+        keyId: keyA,
+        keyBytes: keyBytesA,
+        timestampMs: Date.now(),
+        nonce: "int-revoke-1"
+      })
+    });
+    assert.equal(revokeRes.status, 200);
+
+    const afterRevoke = await fetch(`${srv.baseUrl}/v1/integrations/usage`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${issued.plainSecretKey}` }
+    });
+    assert.equal(afterRevoke.status, 401);
+
+    // 8. Tenant A audit trail reports unbroken SHA-256 hash chain
+    const auditRes = await fetch(`${srv.baseUrl}/v1/integrations/audit`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path: "/v1/integrations/audit",
+        rawBody: "",
+        keyId: keyA,
+        keyBytes: keyBytesA,
+        timestampMs: Date.now(),
+        nonce: "int-audit-1"
+      })
+    });
+    assert.equal(auditRes.status, 200);
+    const auditJson = await auditRes.json();
+    assert.equal(auditJson.chainVerified, true);
+    assert.ok(auditJson.count >= 5);
+  } finally {
+    await srv.close();
+  }
+});
+
+
 
 

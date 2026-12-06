@@ -282,6 +282,9 @@ class PulseNetHardeningAndMigrationTest {
             assertTrue(indexNames.contains("index_network_health_logs_timestampMillis"))
             assertTrue(indexNames.contains("index_billing_audit_ledger_timestampMillis"))
             assertTrue(indexNames.contains("index_billing_audit_ledger_idempotencyKey"))
+            assertTrue(indexNames.contains("index_integration_audit_ledger_timestampMillis"))
+            assertTrue(indexNames.contains("index_integration_audit_ledger_tenantId"))
+            assertEquals(0, migratedV6.integrationAuditLedgerDao().count())
         } finally {
             migratedV6.close()
             context.deleteDatabase(dbV5)
@@ -681,7 +684,8 @@ class PulseNetHardeningAndMigrationTest {
                 PulseNetDatabase.MIGRATION_2_3,
                 PulseNetDatabase.MIGRATION_3_4,
                 PulseNetDatabase.MIGRATION_4_5,
-                PulseNetDatabase.MIGRATION_5_6
+                PulseNetDatabase.MIGRATION_5_6,
+                PulseNetDatabase.MIGRATION_6_7
             )
             .allowMainThreadQueries()
             .build()

@@ -11,15 +11,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         SpeedTestRecordEntity::class,
         NetworkHealthLogEntity::class,
-        BillingAuditLedgerEntity::class
+        BillingAuditLedgerEntity::class,
+        IntegrationAuditLedgerEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class PulseNetDatabase : RoomDatabase() {
     abstract fun speedTestDao(): SpeedTestDao
     abstract fun networkHealthDao(): NetworkHealthDao
     abstract fun billingAuditLedgerDao(): BillingAuditLedgerDao
+    abstract fun integrationAuditLedgerDao(): IntegrationAuditLedgerDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -108,6 +110,29 @@ abstract class PulseNetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `integration_audit_ledger` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `tenantId` TEXT NOT NULL,
+                        `action` TEXT NOT NULL,
+                        `actor` TEXT NOT NULL,
+                        `resourceId` TEXT NOT NULL,
+                        `verdict` TEXT NOT NULL,
+                        `redactedDetail` TEXT NOT NULL,
+                        `timestampMillis` INTEGER NOT NULL,
+                        `prevEntryHash` TEXT NOT NULL,
+                        `entryHash` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_integration_audit_ledger_timestampMillis` ON `integration_audit_ledger` (`timestampMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_integration_audit_ledger_tenantId` ON `integration_audit_ledger` (`tenantId`)")
+            }
+        }
+
         @Volatile
         private var instance: PulseNetDatabase? = null
 
@@ -123,7 +148,8 @@ abstract class PulseNetDatabase : RoomDatabase() {
                         MIGRATION_2_3,
                         MIGRATION_3_4,
                         MIGRATION_4_5,
-                        MIGRATION_5_6
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
                     )
                     .build()
                     .also { instance = it }

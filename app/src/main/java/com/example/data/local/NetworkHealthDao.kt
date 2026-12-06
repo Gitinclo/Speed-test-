@@ -20,6 +20,12 @@ interface NetworkHealthDao {
     @Query("DELETE FROM network_health_logs WHERE timestampMillis < :cutoffMillis")
     suspend fun deleteOlderThan(cutoffMillis: Long)
 
+    @Query(
+        "DELETE FROM network_health_logs WHERE id NOT IN " +
+            "(SELECT id FROM network_health_logs ORDER BY timestampMillis DESC LIMIT :keepCount)"
+    )
+    suspend fun pruneExceedingLimit(keepCount: Int): Int
+
     @Query("DELETE FROM network_health_logs")
     suspend fun clearAll()
 }

@@ -12,9 +12,8 @@ import com.example.domain.security.CustomEndpointValidator
 import com.example.domain.security.EndpointValidationResult
 import com.example.domain.security.SafePublicEndpointDns
 import com.example.domain.security.SafePublicEndpointInterceptor
-import com.squareup.moshi.JsonClass
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
-@JsonClass(generateAdapter = true)
+@Serializable
 data class CloudflareMetaDto(
     val clientIp: String? = null,
     val httpProtocol: String? = null,
@@ -101,23 +100,23 @@ class SpeedTestEngine(
     val latencyTracker: LatencyTracker = LatencyTracker(okHttpClient = okHttpClient)
 ) {
 
-    private val moshi: Moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val metaJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
 
-    private val metaAdapter = moshi.adapter(CloudflareMetaDto::class.java)
-
-    private val http11Client: OkHttpClient by lazy {
+    private val http11ClientLazy = lazy {
         okHttpClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .build()
     }
+    private val http11Client: OkHttpClient by http11ClientLazy
 
     /**
      * Dedicated isolated OkHttp client pool for 1-Stream Truth Checks so single-flow measurements
      * never reuse warm multi-stream HTTP/2 sockets or connection pool capacity.
      */
-    private val singleStreamHttp2Client: OkHttpClient by lazy {
+    private val singleStreamHttp2ClientLazy = lazy {
         val isolatedDispatcher = Dispatcher().apply {
             maxRequests = 2
             maxRequestsPerHost = 1
@@ -128,8 +127,9 @@ class SpeedTestEngine(
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .build()
     }
+    private val singleStreamHttp2Client: OkHttpClient by singleStreamHttp2ClientLazy
 
-    private val singleStreamHttp11Client: OkHttpClient by lazy {
+    private val singleStreamHttp11ClientLazy = lazy {
         val isolatedDispatcher = Dispatcher().apply {
             maxRequests = 2
             maxRequestsPerHost = 1
@@ -139,6 +139,38 @@ class SpeedTestEngine(
             .connectionPool(ConnectionPool(1, 30, TimeUnit.SECONDS))
             .protocols(listOf(Protocol.HTTP_1_1))
             .build()
+    }
+    private val singleStreamHttp11Client: OkHttpClient by singleStreamHttp11ClientLazy
+
+    /**
+     * Evicts idle TCP/TLS sockets across all initialized OkHttp connection pools without allocating
+     * unused pools. Called on background memory trims (ComponentCallbacks2) to reclaim native & JVM RAM.
+     */
+    fun trimIdleConnections(): Int {
+        var evictedPools = 0
+        runCatching {
+            okHttpClient.connectionPool.evictAll()
+            evictedPools++
+        }
+        if (http11ClientLazy.isInitialized()) {
+            runCatching {
+                http11Client.connectionPool.evictAll()
+                evictedPools++
+            }
+        }
+        if (singleStreamHttp2ClientLazy.isInitialized()) {
+            runCatching {
+                singleStreamHttp2Client.connectionPool.evictAll()
+                evictedPools++
+            }
+        }
+        if (singleStreamHttp11ClientLazy.isInitialized()) {
+            runCatching {
+                singleStreamHttp11Client.connectionPool.evictAll()
+                evictedPools++
+            }
+        }
+        return evictedPools
     }
 
     internal fun clientForProtocol(
@@ -164,7 +196,11 @@ class SpeedTestEngine(
                     )
                 }
                 val body = response.body?.string().orEmpty()
-                val dto = metaAdapter.fromJson(body)
+                val dto = if (body.isNotBlank()) {
+                    runCatching { metaJson.decodeFromString<CloudflareMetaDto>(body) }.getOrNull()
+                } else {
+                    null
+                }
                 if (dto != null) {
                     EdgeMetadata(
                         clientIp = dto.clientIp.orEmpty(),

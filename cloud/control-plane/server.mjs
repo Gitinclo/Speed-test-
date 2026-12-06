@@ -10,6 +10,7 @@ import {
   encryptTelemetryEnvelope
 } from "./lib/envelopeCrypto.mjs";
 import { FirestoreRestControlPlaneStore } from "./lib/firestoreStore.mjs";
+import { TenantIntegrationsEngine } from "./lib/integrationsEngine.mjs";
 import { createStructuredLogger } from "./lib/logger.mjs";
 import { GoogleOidcVerifier } from "./lib/oidc.mjs";
 import {
@@ -182,6 +183,13 @@ export function createControlPlaneServer(options = {}) {
     new BoundedResponseCache({
       maxEntries: Number(options.cacheMaxEntries ?? process.env.PULSENET_CACHE_MAX_ENTRIES ?? 64),
       maxBytes: Number(options.cacheMaxBytes ?? process.env.PULSENET_CACHE_MAX_BYTES ?? 262_144)
+    });
+
+  const integrationsEngine =
+    options.integrationsEngine ??
+    new TenantIntegrationsEngine({
+      vaultMasterSecret: options.integrationVaultSecret ?? billingSigningSecret,
+      nowProvider
     });
 
   const storageBackend =
@@ -669,6 +677,153 @@ export function createControlPlaneServer(options = {}) {
           duplicate: Boolean(outcome.duplicate)
         });
         return sendJson(res, 200, requestId, outcome);
+      }
+
+      if (path.startsWith("/v1/integrations/")) {
+        const requiredScope = (() => {
+          if (path === "/v1/integrations/usage") return "usage:read";
+          if (path === "/v1/integrations/audit") return "audit:read";
+          if (path.startsWith("/v1/integrations/webhooks")) return "webhooks:manage";
+          if (path.startsWith("/v1/integrations/keys")) return "webhooks:manage";
+          return "telemetry:read";
+        })();
+
+        let rawBody = "";
+        if (method === "POST" || method === "PUT" || method === "PATCH") {
+          const bodyResult = await readBodyWithLimit(req, maxBodyBytes);
+          if (!bodyResult.ok) {
+            return sendJson(res, bodyResult.status, requestId, { error: bodyResult.reason });
+          }
+          rawBody = bodyResult.body;
+        }
+
+        // Authenticate via either short-lived scoped API key OR signed device HMAC
+        const authHeader = String(req.headers["authorization"] ?? "");
+        let tenantId = null;
+        let authKind = null;
+        if (authHeader.startsWith("Bearer ")) {
+          const bearerCheck = integrationsEngine.authorizeBearerKey(authHeader.slice(7).trim(), requiredScope);
+          if (!bearerCheck.ok) {
+            return sendJson(res, bearerCheck.status, requestId, { error: bearerCheck.error });
+          }
+          tenantId = bearerCheck.tenantId;
+          authKind = "scoped_api_key";
+        } else {
+          const deviceAuth = await verifySignedDeviceRequest({
+            method,
+            path,
+            headers: req.headers,
+            rawBody,
+            store,
+            nowMs: nowProvider(),
+            requireRegisteredDeviceKeys
+          });
+          if (!deviceAuth.ok) {
+            return sendJson(res, deviceAuth.status, requestId, { error: deviceAuth.reason });
+          }
+          tenantId = `tenant_${deviceAuth.keyId}`;
+          authKind = "device_hmac";
+        }
+
+        const quota = rateLimiter.consume(tenantId, nowProvider());
+        if (!quota.allowed) {
+          res.setHeader("Retry-After", String(quota.retryAfterSeconds));
+          return sendJson(res, 429, requestId, {
+            error: "Rate limit exceeded for tenant integration endpoint.",
+            retryAfterSeconds: quota.retryAfterSeconds
+          });
+        }
+
+        let body = {};
+        if (rawBody.length > 0) {
+          try {
+            body = JSON.parse(rawBody);
+          } catch {
+            return sendJson(res, 400, requestId, { error: "Malformed JSON payload." });
+          }
+        }
+
+        if (method === "GET" && path === "/v1/integrations/usage") {
+          return sendJson(res, 200, requestId, {
+            ...integrationsEngine.getUsageSnapshot(tenantId),
+            authKind
+          });
+        }
+
+        if (method === "GET" && path === "/v1/integrations/audit") {
+          return sendJson(res, 200, requestId, integrationsEngine.getAuditTrail(tenantId));
+        }
+
+        if (method === "GET" && path === "/v1/integrations/keys") {
+          return sendJson(res, 200, requestId, {
+            tenantId,
+            keys: integrationsEngine.listKeys(tenantId)
+          });
+        }
+
+        if (method === "POST" && path === "/v1/integrations/keys") {
+          if (authKind !== "device_hmac") {
+            return sendJson(res, 403, requestId, {
+              error: "Only tenant owner HMAC auth may mint new scoped API keys."
+            });
+          }
+          const outcome = integrationsEngine.issueScopedKey(tenantId, {
+            label: body.label,
+            scopes: body.scopes,
+            ttlHours: body.ttlHours,
+            planTier: body.planTier
+          });
+          return sendJson(res, outcome.status, requestId, outcome.ok ? outcome.data : { error: outcome.error });
+        }
+
+        if (method === "DELETE" && path.startsWith("/v1/integrations/keys/")) {
+          const keyId = decodeURIComponent(path.slice("/v1/integrations/keys/".length)).trim();
+          const outcome = integrationsEngine.revokeKey(tenantId, keyId);
+          return sendJson(res, outcome.status, requestId, outcome.ok ? outcome.data : { error: outcome.error });
+        }
+
+        if (method === "GET" && path === "/v1/integrations/webhooks") {
+          return sendJson(res, 200, requestId, {
+            tenantId,
+            webhooks: integrationsEngine.listWebhooks(tenantId)
+          });
+        }
+
+        if (method === "POST" && path === "/v1/integrations/webhooks") {
+          const outcome = integrationsEngine.createWebhook(tenantId, {
+            name: body.name,
+            targetUrl: body.targetUrl,
+            events: body.events,
+            redactPii: body.redactPii ?? true,
+            planTier: body.planTier
+          });
+          return sendJson(res, outcome.status, requestId, outcome.ok ? outcome.data : { error: outcome.error });
+        }
+
+        if (method === "POST" && path === "/v1/integrations/webhooks/verify") {
+          const outcome = integrationsEngine.verifySignedWebhookForTenant(tenantId, {
+            webhookId: body.webhookId,
+            signatureHeader: body.signatureHeader,
+            idempotencyKey: body.idempotencyKey,
+            eventType: body.eventType,
+            payloadJson: body.payloadJson
+          });
+          return sendJson(res, outcome.status, requestId, outcome.data ?? { error: outcome.error });
+        }
+
+        if (method === "POST" && path.startsWith("/v1/integrations/webhooks/") && path.endsWith("/test")) {
+          const webhookId = decodeURIComponent(
+            path.slice("/v1/integrations/webhooks/".length, -"/test".length)
+          ).trim();
+          const outcome = integrationsEngine.testSignWebhook(tenantId, webhookId);
+          return sendJson(res, outcome.status, requestId, outcome.ok ? outcome.data : { error: outcome.error });
+        }
+
+        if (method === "DELETE" && path.startsWith("/v1/integrations/webhooks/")) {
+          const webhookId = decodeURIComponent(path.slice("/v1/integrations/webhooks/".length)).trim();
+          const outcome = integrationsEngine.deleteWebhook(tenantId, webhookId);
+          return sendJson(res, outcome.status, requestId, outcome.ok ? outcome.data : { error: outcome.error });
+        }
       }
 
       return sendBuffer(res, 404, requestId, STATIC_NOT_FOUND_BODY);

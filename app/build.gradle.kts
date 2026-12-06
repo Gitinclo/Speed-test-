@@ -22,6 +22,14 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    resourceConfigurations += listOf("en")
+  }
+
+  packaging {
+    jniLibs {
+      // 16 KB page-size alignment & zero-copy mmap without extracting duplicate .so files to ROM
+      useLegacyPackaging = false
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -154,7 +162,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
   // implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
+  // Removed moshi-kotlin + kotlin-reflect (~2.5 MB DEX & reflection RAM savings); migrated to kotlinx.serialization
+  // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.play.billing.ktx)
   // implementation(libs.play.services.location)
@@ -173,7 +182,7 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
+  // "ksp"(libs.moshi.kotlin.codegen)
 }
 
 val verifyReleaseSigningEnv by tasks.registering {

@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.PulseNetApplication
+import com.example.data.system.MemoryAndStorageOptimizer
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.TestMode
@@ -66,6 +67,7 @@ object IspEvidencePdfExporter {
             slaReport = sla,
             integrityDigest = digest
         )
+        MemoryAndStorageOptimizer.pruneShareCache(context.cacheDir)
         return file
     }
 
@@ -89,6 +91,7 @@ object IspEvidencePdfExporter {
             slaReport = slaReport,
             integrityDigest = digest
         )
+        MemoryAndStorageOptimizer.pruneShareCache(context.cacheDir)
         return file
     }
 

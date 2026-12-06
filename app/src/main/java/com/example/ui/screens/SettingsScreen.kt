@@ -90,6 +90,7 @@ import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SlateMuted
 import com.example.ui.viewmodel.CloudSyncUiState
+import com.example.ui.viewmodel.IntegrationsUiState
 import com.example.ui.viewmodel.VerificationBannerState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,6 +119,8 @@ fun SettingsScreen(
     onTestStaleEvent: () -> Unit = {},
     onTestDuplicateReplay: () -> Unit = {},
     onOpenPaywall: () -> Unit = {},
+    integrationsState: IntegrationsUiState = IntegrationsUiState(),
+    onOpenIntegrations: () -> Unit = {},
     onSetBackendMode: (BackendMode) -> Unit,
     onSetCustomUrl: (String) -> Unit,
     onVerifyCustomServer: (String) -> Unit,
@@ -179,6 +182,68 @@ fun SettingsScreen(
                 entitlement = entitlement,
                 onOpenPaywall = onOpenPaywall
             )
+
+            // High-Security Integrations & Monetization Hub Entry Card
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CardElevated)
+                    .border(1.dp, ElectricCyan.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                    .padding(16.dp)
+                    .testTag("settings_integrations_hub_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Integrations & API Hub",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = integrationsState.planTier.badge,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ElectricCyan
+                    )
+                }
+                Text(
+                    text = "Signed HTTPS webhooks, short-lived scoped API keys, encrypted secret vault, monthly metered quotas, and hash-chained compliance audit logs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Meter: ${integrationsState.monthlyUsage.totalMeteredEvents}/${integrationsState.monthlyUsage.allowance} events",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SignalEmerald
+                    )
+                    Text(
+                        text = "${integrationsState.activeWebhookCount} webhooks • ${integrationsState.activeApiKeyCount} keys",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SlateMuted
+                    )
+                }
+                Button(
+                    onClick = onOpenIntegrations,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricCyan,
+                        contentColor = CyanDeep
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_open_integrations_button")
+                ) {
+                    Text("Open Integrations Console")
+                }
+            }
 
             // Guardrail Status & Immutable Audit Log Panel
             GuardrailStatusPanel(

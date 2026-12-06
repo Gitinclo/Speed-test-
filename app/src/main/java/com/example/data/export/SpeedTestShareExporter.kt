@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.content.FileProvider
 import com.example.PulseNetApplication
+import com.example.data.system.MemoryAndStorageOptimizer
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
@@ -620,6 +621,7 @@ object SpeedTestShareExporter {
             buildSummaryJson(record, unit, serverRegion, testMode, redactSensitiveFields),
             Charsets.UTF_8
         )
+        MemoryAndStorageOptimizer.pruneShareCache(context.cacheDir)
         return file
     }
 
@@ -641,6 +643,7 @@ object SpeedTestShareExporter {
         } finally {
             bitmap.recycle()
         }
+        MemoryAndStorageOptimizer.pruneShareCache(context.cacheDir)
         return file
     }
 
@@ -657,6 +660,7 @@ object SpeedTestShareExporter {
             buildSingleRecordCsv(record, serverRegion, testMode, redactSensitiveFields),
             Charsets.UTF_8
         )
+        MemoryAndStorageOptimizer.pruneShareCache(context.cacheDir)
         return file
     }
 
@@ -668,6 +672,7 @@ object SpeedTestShareExporter {
         val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
         val file = File(dir, "pulsenet_history_${System.currentTimeMillis()}.csv")
         file.writeText(buildHistoryCsv(records, redactSensitiveFields = redactSensitiveFields), Charsets.UTF_8)
+        MemoryAndStorageOptimizer.pruneShareCache(context.cacheDir)
         return file
     }
 

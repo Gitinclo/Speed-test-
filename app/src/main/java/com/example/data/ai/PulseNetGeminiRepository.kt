@@ -293,6 +293,7 @@ class FirebaseAiCopilotRepository : AiCopilotRepository {
         onChunk: (String) -> Unit
     ): Pair<String, String> {
         val safeBitmap = BitmapDownscaler.downscaleBitmap(bitmap)
+        val ownsScaledCopy = safeBitmap !== bitmap
         val combinedPrompt = buildString {
             appendLine("Analyze this user-provided photo (router/modem LED status panel, Wi-Fi hardware, or speed test screenshot).")
             appendLine("User Request: $userPrompt")
@@ -304,28 +305,34 @@ class FirebaseAiCopilotRepository : AiCopilotRepository {
             }
         }
 
-        val multimodalInput = content {
-            image(safeBitmap)
-            text(combinedPrompt)
-        }
+        return try {
+            val multimodalInput = content {
+                image(safeBitmap)
+                text(combinedPrompt)
+            }
 
-        return runWithFallback(
-            primary = primaryGeneralModel,
-            fallback = fallbackGeneralModel
-        ) { model, modelName ->
-            val accumulated = StringBuilder()
-            model.generateContentStream(multimodalInput).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    accumulated.append(delta)
-                    onChunk(accumulated.toString())
+            runWithFallback(
+                primary = primaryGeneralModel,
+                fallback = fallbackGeneralModel
+            ) { model, modelName ->
+                val accumulated = StringBuilder()
+                model.generateContentStream(multimodalInput).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        accumulated.append(delta)
+                        onChunk(accumulated.toString())
+                    }
                 }
+                val output = accumulated.toString()
+                if (output.isBlank()) {
+                    throw IllegalStateException("Gemini returned an empty visual analysis.")
+                }
+                output to modelName
             }
-            val output = accumulated.toString()
-            if (output.isBlank()) {
-                throw IllegalStateException("Gemini returned an empty visual analysis.")
+        } finally {
+            if (ownsScaledCopy && !safeBitmap.isRecycled) {
+                safeBitmap.recycle()
             }
-            output to modelName
         }
     }
 

@@ -22,15 +22,13 @@
 }
 -keep class com.example.ui.navigation.PulseNetRoute** { *; }
 
-# Moshi Codegen Adapters & Annotated DTOs
--keepclasseswithmembers class * {
-    @com.squareup.moshi.* <methods>;
+# Strip verbose/debug/info Log calls in release builds to shrink DEX & avoid runtime log string allocations
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
 }
--keep @com.squareup.moshi.JsonClass class * { *; }
--keep class com.example.**JsonAdapter {
-    public <init>(com.squareup.moshi.Moshi);
-}
--keepclassmembers class com.squareup.moshi.** { *; }
 
 # Room Database Entities, DAOs, and Generated Implementations
 -keep class * extends androidx.room.RoomDatabase

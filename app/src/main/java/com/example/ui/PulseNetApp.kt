@@ -51,6 +51,7 @@ import com.example.ui.navigation.PulseNetRoute
 import com.example.ui.screens.AiCopilotScreen
 import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.IntegrationsConsoleScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SubscriptionPaywallScreen
 import com.example.ui.screens.TestDashboardScreen
@@ -64,6 +65,7 @@ import com.example.ui.viewmodel.AiCopilotViewModel
 import com.example.ui.viewmodel.CloudSyncViewModel
 import com.example.ui.viewmodel.DiagnosticsViewModel
 import com.example.ui.viewmodel.HistoryViewModel
+import com.example.ui.viewmodel.IntegrationsViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.SpeedTestViewModel
 import com.example.ui.viewmodel.SubscriptionViewModel
@@ -107,7 +109,8 @@ fun PulseNetApp(
             diagnosticsEngine = appContainer.networkDiagnosticsEngine,
             settingsRepository = appContainer.settingsRepository,
             historyRepository = appContainer.historyRepository,
-            cloudSyncPreferencesRepository = appContainer.cloudSyncPreferencesRepository
+            cloudSyncPreferencesRepository = appContainer.cloudSyncPreferencesRepository,
+            memoryAndStorageOptimizer = appContainer.memoryAndStorageOptimizer
         )
     )
     val settingsViewModel: SettingsViewModel = viewModel(
@@ -148,10 +151,18 @@ fun PulseNetApp(
         )
     )
 
+    val integrationsViewModel: IntegrationsViewModel = viewModel(
+        factory = IntegrationsViewModel.factory(
+            integrationsRepository = appContainer.integrationsRepository,
+            subscriptionRepository = appContainer.subscriptionRepository
+        )
+    )
+
     val entitlement by subscriptionViewModel.entitlement.collectAsStateWithLifecycle()
     val guardrailHealth by subscriptionViewModel.guardrailHealth.collectAsStateWithLifecycle()
     val auditLedger by subscriptionViewModel.auditLedger.collectAsStateWithLifecycle()
     val cloudSyncState by cloudSyncViewModel.uiState.collectAsStateWithLifecycle()
+    val integrationsState by integrationsViewModel.uiState.collectAsStateWithLifecycle()
 
     val navItems = remember {
         listOf(
@@ -203,7 +214,8 @@ fun PulseNetApp(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
-    val isPaywallRoute = currentDestination?.hasRoute(PulseNetRoute.Paywall::class) == true
+    val isFullScreenSubRoute = currentDestination?.hasRoute(PulseNetRoute.Paywall::class) == true ||
+        currentDestination?.hasRoute(PulseNetRoute.Integrations::class) == true
 
     val navigateToTab: (PulseNetRoute) -> Unit = { route ->
         navController.navigate(route) {
@@ -222,6 +234,12 @@ fun PulseNetApp(
         }
     }
 
+    val openIntegrations: () -> Unit = {
+        navController.navigate(PulseNetRoute.Integrations) {
+            launchSingleTop = true
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 640.dp
 
@@ -230,7 +248,7 @@ fun PulseNetApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useNavRail && !isPaywallRoute) {
+                if (!useNavRail && !isFullScreenSubRoute) {
                     NavigationBar(
                         containerColor = SurfaceBase,
                         contentColor = InkPrimary
@@ -267,7 +285,7 @@ fun PulseNetApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail && !isPaywallRoute) {
+                if (useNavRail && !isFullScreenSubRoute) {
                     NavigationRail(
                         containerColor = SurfaceBase,
                         contentColor = InkPrimary
@@ -371,6 +389,8 @@ fun PulseNetApp(
                             onRunTlsPqcAudit = diagnosticsViewModel::runTlsPqcAudit,
                             onSelectProtocolTarget = diagnosticsViewModel::selectProtocolSuiteTarget,
                             onRunProtocolSuiteAudit = diagnosticsViewModel::runProtocolBurstPrivacyAudit,
+                            onRefreshMemoryVitals = diagnosticsViewModel::refreshMemoryAndStorageVitals,
+                            onOptimizeMemoryStorage = diagnosticsViewModel::runMemoryAndStorageOptimization,
                             onAiAnalyzeDiagnostics = {
                                 aiCopilotViewModel.inspectDiagnostics(
                                     diagState = diagState,
@@ -467,6 +487,8 @@ fun PulseNetApp(
                             onTestStaleEvent = subscriptionViewModel::testStaleEventGuard,
                             onTestDuplicateReplay = subscriptionViewModel::testDuplicateReplayGuard,
                             onOpenPaywall = openPaywall,
+                            integrationsState = integrationsState,
+                            onOpenIntegrations = openIntegrations,
                             onSetBackendMode = settingsViewModel::setBackendMode,
                             onSetCustomUrl = settingsViewModel::setCustomBaseUrl,
                             onVerifyCustomServer = settingsViewModel::verifyCustomServer,
@@ -526,6 +548,26 @@ fun PulseNetApp(
                             onRunSweeperNow = subscriptionViewModel::runExpirationSweeperNow,
                             onTestStaleEvent = subscriptionViewModel::testStaleEventGuard,
                             onTestDuplicateReplay = subscriptionViewModel::testDuplicateReplayGuard
+                        )
+                    }
+
+                    composable<PulseNetRoute.Integrations> {
+                        IntegrationsConsoleScreen(
+                            uiState = integrationsState,
+                            onBack = { navController.popBackStack() },
+                            onOpenPaywall = openPaywall,
+                            onSelectTab = integrationsViewModel::selectTab,
+                            onCreateWebhook = integrationsViewModel::createWebhook,
+                            onToggleWebhook = integrationsViewModel::toggleWebhook,
+                            onDeleteWebhook = integrationsViewModel::deleteWebhook,
+                            onSendSignedTestWebhook = integrationsViewModel::sendSignedTestWebhook,
+                            onTestReplayDefense = integrationsViewModel::testReplayDefense,
+                            onIssueScopedApiKey = integrationsViewModel::issueScopedApiKey,
+                            onRevokeApiKey = integrationsViewModel::revokeApiKey,
+                            onUpdateComplianceSettings = integrationsViewModel::updateComplianceSettings,
+                            onSetAuditFilter = integrationsViewModel::setAuditFilter,
+                            onDismissOneTimeSecret = integrationsViewModel::dismissOneTimeSecret,
+                            onClearBanner = integrationsViewModel::clearBanner
                         )
                     }
                 }

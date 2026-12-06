@@ -37,7 +37,8 @@ object BitmapDownscaler {
 
         val decodeOptions = BitmapFactory.Options().apply {
             inSampleSize = computeInSampleSize(rawWidth, rawHeight, maxEdgePx)
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            // RGB_565 halves decoded pixel RAM (2 bytes/px vs 4 bytes/px ARGB_8888) for opaque photos
+            inPreferredConfig = Bitmap.Config.RGB_565
         }
 
         val decoded = resolver.openInputStream(uri)?.use { stream ->

@@ -1,0 +1,75 @@
+﻿Optimizing Your App for Google Play's New Memory & RAM Policies
+(Note: Your GitHub repository https://github.com/Gitinclo/Speed-test- is currently private or not indexed publicly, so this guide provides the exact compliance steps for Google Play's new memory requirements alongside architecture optimizations specifically tailored for a network/speed-test application.)
+1. Understanding Google Play’s New Memory Policy (Effective February 2027)
+Google Play has introduced strict Android Vitals thresholds targeting RAM consumption, background image retention, and code footprint. Exceeding these thresholds can lead to reduced Play Store visibility and publishing restrictions.
+The Three Core Pillars:
+1. Dynamic Memory Usage (Anonymous RSS + Swap):
+   * Measures your app's private data in active memory plus compressed memory (zRAM).
+   * Thresholds (90th Percentile for Apps):
+      * 4 GB RAM devices: Max 2.0 GB (Foreground) / 1.0 GB (Background)
+      * 6 GB RAM devices: Max 2.25 GB (Foreground) / 1.25 GB (Background)
+      * 8 GB RAM devices: Max 2.25 GB (Foreground) / 1.5 GB (Background)
+2. Bitmap Memory Usage:
+   * Tracks uncompressed image memory held when the app is not visible.
+   * Thresholds: Must not exceed 200 MB in user-perceived background/service states, or 400 MB in the cached state.
+3. DEX Code Optimization:
+   * Apps with > 10 MB of DEX code must achieve at least 25% coverage across code shrinking, optimization, and obfuscation (via R8 or an equivalent shrinker).
+2. Mandatory Build & Code Configuration (DEX Optimization)
+To immediately satisfy the 25% DEX optimization requirement and shrink your base memory footprint:
+Enable R8 Full Mode in build.gradle.kts (or build.gradle)
+Ensure shrinking and obfuscation are enabled for your release builds:
+android {
+   buildTypes {
+       getByName("release") {
+           isMinifyEnabled = true
+           isShrinkResources = true
+           proguardFiles(
+               getDefaultProguardFile("proguard-android-optimize.txt"),
+               "proguard-rules.pro"
+           )
+       }
+   }
+}
+
+Enable R8 Full Mode in gradle.properties
+If not already active by default in your Android Gradle Plugin version, enforce aggressive optimization:
+android.enableR8.fullMode=true
+
+Tip: Upload an Android App Bundle (.aab) to the Play Console Internal Testing track to view the DEX Code Optimization Insights report and verify your percentage exceeds 25%.
+3. Speed-Test App Specific RAM Optimizations
+Speed-test apps are uniquely prone to memory spikes and leaks during high-throughput download/upload tests and UI gauge animations. Apply these targeted fixes:
+A. Stream Network Payloads Instead of Buffering in RAM
+* The Risk: Downloading test payloads (e.g., 50 MB–500 MB test files) into a ByteArray, ByteArrayOutputStream, or in-memory response body will spike Anonymous RSS and trigger Out-Of-Memory (OOM) kills on 4 GB devices.
+* The Fix: Read from the network socket/stream using a small, fixed-size reusable buffer (e.g., 8 KB to 64 KB), count the bytes transferred, and immediately discard the chunk without storing it.
+   * If using OkHttp, stream via response.body?.byteStream() and ensure .close() is called inside a use {} block.
+   * Avoid HTTP logging interceptors (HttpLoggingInterceptor.Level.BODY) in release builds, as they buffer entire payloads into RAM.
+B. Clear Bitmaps & Animations in the Background
+* The Risk: Custom speedometers, animated gauges, maps/server icons, or background themes kept in memory when the user presses Home will violate the 200 MB Bitmap threshold.
+* The Fix: Implement ComponentCallbacks2 in your Application or main Activity to release UI caches when moving to the background:
+override fun onTrimMemory(level: Int) {
+   super.onTrimMemory(level)
+   if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+       // Clear image loader memory caches (e.g., Coil / Glide)
+       // Release custom speedometer/gauge cached Bitmaps or Canvas buffers
+   }
+}
+
+* Use Vector Drawables & Hardware Acceleration: Replace large PNG/WebP gauge backgrounds with lightweight VectorDrawables or Jetpack Compose Canvas drawing, which use a fraction of bitmap RAM.
+C. Prevent Coroutine / Thread & Context Leaks
+* The Risk: Multi-threaded speed tests (opening 4–16 parallel TCP sockets) can leak Activity or View references if a user navigates away mid-test.
+* The Fix:
+   * Tie test execution to viewModelScope (not GlobalScope) and cancel all open sockets in onCleared().
+   * Never pass an Activity context into your network testing engine or singleton managers; always use applicationContext.
+D. Release Native Libraries & WebViews (If Used)
+* If your speed test uses a embedded WebView (e.g., for an HTML5 speed-test widget) or native C++ socket code:
+   * Destroy the WebView properly (webView.loadUrl("about:blank"), remove from parent, webView.destroy()) in onDestroy().
+   * Ensure any native .so libraries support 16 KB memory page sizes and 64-bit architectures, which are also enforced under Play's technical quality rules.
+4. How to Audit & Verify Before Publishing
+1. Android Studio Profiler:
+   * Run a release-like build on a 4 GB RAM emulator or physical device.
+   * Run 5 consecutive download/upload tests, then send the app to the background.
+   * Capture a Heap Dump and inspect Memory (RSS / Native / Graphics) to verify that memory drops cleanly after the test finishes and when backgrounded.
+2. LeakCanary (Debug Builds):
+   * Add debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14") to automatically catch leaked Activities, Fragments, or ViewModels during testing.
+3. Google Play Console -> Android Vitals:
+   * Check the new Memory Usage and Bitmap Memory dashboards in Play Console to see real-world 90th-percentile metrics across different device RAM tiers.

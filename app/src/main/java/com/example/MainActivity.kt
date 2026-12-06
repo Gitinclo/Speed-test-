@@ -31,4 +31,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runCatching {
+            (application as? PulseNetApplication)?.container?.memoryAndStorageOptimizer?.onTrimMemory(level)
+        }
+    }
 }

@@ -169,7 +169,10 @@ class PulseNetGuardrailsTest {
         assertFalse(state.hasProAccess(nowMillis = seventyThreeHoursLater))
 
         // All paid tiers are recurring and enforce 72h offline grace; lifetime SKUs are rejected
-        assertEquals(listOf(SubscriptionTier.PRO_ANNUAL, SubscriptionTier.PRO_MONTHLY), SubscriptionTier.paidTiers)
+        assertEquals(
+            listOf(SubscriptionTier.PRO_ANNUAL, SubscriptionTier.PRO_MONTHLY, SubscriptionTier.ENTERPRISE_MONTHLY),
+            SubscriptionTier.paidTiers
+        )
         assertNull(SubscriptionTier.fromProductId("pulsenet_lifetime_pass"))
         assertNull(SubscriptionTier.fromProductId("pulsenet_pro_lifetime"))
         val monthlyState = EntitlementState(

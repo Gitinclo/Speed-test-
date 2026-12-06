@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,11 +57,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -928,16 +933,76 @@ private fun HistoryEmptyState(
         verticalArrangement = Arrangement.Center,
         modifier = modifier.padding(24.dp)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_empty_telemetry_1795936192295),
-            contentDescription = stringResource(R.string.cd_empty_telemetry_art),
-            contentScale = ContentScale.Crop,
+        val artDescription = stringResource(R.string.cd_empty_telemetry_art)
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth(0.85f)
                 .height(150.dp)
                 .clip(RoundedCornerShape(18.dp))
+                .background(SurfaceBase)
                 .border(1.dp, GraphiteBorder, RoundedCornerShape(18.dp))
-        )
+                .semantics { contentDescription = artDescription }
+                .testTag("empty_history_canvas_banner")
+        ) {
+            val w = size.width
+            val h = size.height
+            val center = Offset(w * 0.5f, h * 0.52f)
+            // Subtle telemetry grid
+            val gridStepX = w / 8f
+            val gridStepY = h / 4f
+            for (i in 1..7) {
+                drawLine(
+                    color = GraphiteBorder.copy(alpha = 0.35f),
+                    start = Offset(gridStepX * i, 0f),
+                    end = Offset(gridStepX * i, h),
+                    strokeWidth = 1f
+                )
+            }
+            for (j in 1..3) {
+                drawLine(
+                    color = GraphiteBorder.copy(alpha = 0.35f),
+                    start = Offset(0f, gridStepY * j),
+                    end = Offset(w, gridStepY * j),
+                    strokeWidth = 1f
+                )
+            }
+            // Concentric radar rings
+            val maxRadius = h * 0.44f
+            listOf(1.0f, 0.68f, 0.38f).forEachIndexed { idx, scale ->
+                drawCircle(
+                    color = ElectricCyan.copy(alpha = 0.14f + idx * 0.12f),
+                    radius = maxRadius * scale,
+                    center = center,
+                    style = Stroke(width = 1.5f)
+                )
+            }
+            // Crisp signal waveform
+            val wave = Path().apply {
+                moveTo(w * 0.08f, h * 0.66f)
+                lineTo(w * 0.24f, h * 0.66f)
+                lineTo(w * 0.34f, h * 0.42f)
+                lineTo(w * 0.44f, h * 0.72f)
+                lineTo(w * 0.54f, h * 0.28f)
+                lineTo(w * 0.64f, h * 0.62f)
+                lineTo(w * 0.74f, h * 0.48f)
+                lineTo(w * 0.92f, h * 0.48f)
+            }
+            drawPath(
+                path = wave,
+                brush = Brush.horizontalGradient(listOf(ElectricCyan, SignalEmerald)),
+                style = Stroke(width = 3.2f, cap = StrokeCap.Round)
+            )
+            drawCircle(
+                color = SignalEmerald,
+                radius = 5.5f,
+                center = Offset(w * 0.54f, h * 0.28f)
+            )
+            drawCircle(
+                color = ElectricCyan.copy(alpha = 0.25f),
+                radius = 12f,
+                center = Offset(w * 0.54f, h * 0.28f)
+            )
+        }
         Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = stringResource(R.string.history_empty_title),

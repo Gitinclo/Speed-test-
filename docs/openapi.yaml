@@ -160,7 +160,7 @@ components:
           type: boolean
         authoritativeTier:
           type: string
-          enum: [FREE, PRO_MONTHLY, PRO_ANNUAL]
+          enum: [FREE, PRO_MONTHLY, PRO_ANNUAL, ENTERPRISE_MONTHLY]
         authoritativeStatus:
           type: string
           enum: [FREE, ACTIVE, GRACE_PERIOD, PAST_DUE, PAUSED, CANCELED, EXPIRED, REVOKED]
@@ -513,3 +513,68 @@ paths:
           description: Invalid Google OIDC JWT or push token
         "503":
           description: RTDN auth or JWKS lookup unavailable
+  /v1/integrations/keys:
+    get:
+      summary: List tenant-isolated short-lived scoped API key metadata (hashes only, never raw secrets)
+      responses:
+        "200":
+          description: Active and revoked scoped API key records for the authenticated tenant
+    post:
+      summary: Issue a short-lived least-privilege scoped API key (raw secret returned once)
+      responses:
+        "201":
+          description: Scoped API key issued with one-time plainSecretKey
+        "403":
+          description: Plan tier scope or active key quota exceeded
+  /v1/integrations/keys/{keyId}:
+    delete:
+      summary: Immediately revoke a tenant-owned scoped API key
+      responses:
+        "200":
+          description: Key revoked and recorded in immutable audit ledger
+        "403":
+          description: Cross-tenant revocation blocked
+  /v1/integrations/webhooks:
+    get:
+      summary: List tenant-isolated encrypted webhook endpoints
+      responses:
+        "200":
+          description: Tenant webhook list (signing secrets remain encrypted in vault)
+    post:
+      summary: Create a public HTTPS webhook with AES-256-GCM encrypted signing secret
+      responses:
+        "201":
+          description: Webhook created with one-time plainSigningSecret
+        "400":
+          description: Invalid or non-public HTTPS target URL
+        "403":
+          description: Plan tier webhook limit exceeded
+  /v1/integrations/webhooks/{webhookId}/test:
+    post:
+      summary: Sign a PII-redacted test webhook event with HMAC-SHA256 and meter 1 event
+      responses:
+        "200":
+          description: Signed envelope and updated monthly quota snapshot
+        "429":
+          description: Monthly metered event quota exhausted
+  /v1/integrations/webhooks/verify:
+    post:
+      summary: Verify HMAC-SHA256 webhook signature, 5-minute timestamp skew, and idempotency replay defense
+      responses:
+        "200":
+          description: Signature and replay window verified
+        "400":
+          description: Signature mismatch, stale timestamp, or duplicate replay rejected
+  /v1/integrations/usage:
+    get:
+      summary: Retrieve monthly metered integration usage, tier allowance, and minor-unit overage estimate
+      responses:
+        "200":
+          description: Tenant monthly metered usage snapshot
+  /v1/integrations/audit:
+    get:
+      summary: Retrieve tenant-isolated SHA-256 hash-chained integration compliance audit ledger
+      responses:
+        "200":
+          description: Hash-chained audit trail with chainVerified integrity status
+

@@ -7,13 +7,16 @@ import com.example.data.cloud.CloudSyncPreferencesRepository
 import com.example.data.local.HistoryRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.network.NetworkDiagnosticsEngine
+import com.example.data.system.MemoryAndStorageOptimizer
 import com.example.domain.diagnostics.ConcurrencyBenchmarkResult
 import com.example.domain.diagnostics.ConcurrencySweepPreset
 import com.example.domain.diagnostics.ConcurrencyTierMetric
 import com.example.domain.diagnostics.DiagnosticModuleState
 import com.example.domain.diagnostics.DualStackNatResult
 import com.example.domain.diagnostics.LanWanDiagnosticResult
+import com.example.domain.diagnostics.MemoryAndStorageVitalsReport
 import com.example.domain.diagnostics.MultiRegionPathResult
+import com.example.domain.diagnostics.PlayMemoryPolicyEvaluator
 import com.example.domain.diagnostics.PqcScanTarget
 import com.example.domain.diagnostics.ProtocolSuiteAuditResult
 import com.example.domain.diagnostics.ProtocolSuiteTarget
@@ -25,7 +28,9 @@ import com.example.domain.diagnostics.TlsPqcAuditResult
 import com.example.domain.model.NetworkDiagnosticError
 import com.example.domain.model.SpeedTestRecord
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,7 +52,10 @@ data class DiagnosticsUiState(
     val selectedPqcTarget: PqcScanTarget = PqcScanTarget.CLOUDFLARE_EDGE,
     val tlsPqcAudit: DiagnosticModuleState<TlsPqcAuditResult> = DiagnosticModuleState.Idle,
     val selectedProtocolTarget: ProtocolSuiteTarget = ProtocolSuiteTarget.CLOUDFLARE_EDGE,
-    val protocolSuiteAudit: DiagnosticModuleState<ProtocolSuiteAuditResult> = DiagnosticModuleState.Idle
+    val protocolSuiteAudit: DiagnosticModuleState<ProtocolSuiteAuditResult> = DiagnosticModuleState.Idle,
+    val memoryStorageVitals: MemoryAndStorageVitalsReport? = null,
+    val isOptimizingMemoryStorage: Boolean = false,
+    val lastMemoryOptimizationSummary: String? = null
 ) {
     val isAnyRunning: Boolean
         get() = lanWan is DiagnosticModuleState.Running ||
@@ -62,7 +70,8 @@ class DiagnosticsViewModel(
     private val diagnosticsEngine: NetworkDiagnosticsEngine,
     private val settingsRepository: SettingsRepository,
     private val historyRepository: HistoryRepository,
-    private val cloudSyncPreferencesRepository: CloudSyncPreferencesRepository? = null
+    private val cloudSyncPreferencesRepository: CloudSyncPreferencesRepository? = null,
+    private val memoryAndStorageOptimizer: MemoryAndStorageOptimizer? = null
 ) : ViewModel() {
 
     private val latestRecords: StateFlow<List<SpeedTestRecord>> =
@@ -82,6 +91,48 @@ class DiagnosticsViewModel(
     private var tlsPqcJob: Job? = null
     private var protocolSuiteJob: Job? = null
     private var runAllJob: Job? = null
+
+    init {
+        refreshMemoryAndStorageVitals()
+    }
+
+    fun refreshMemoryAndStorageVitals() {
+        val optimizer = memoryAndStorageOptimizer ?: return
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                runCatching { optimizer.captureVitalsReport() }.getOrNull()
+            }
+            if (report != null) {
+                _uiState.update { it.copy(memoryStorageVitals = report) }
+            }
+        }
+    }
+
+    fun runMemoryAndStorageOptimization() {
+        val optimizer = memoryAndStorageOptimizer ?: return
+        if (_uiState.value.isOptimizingMemoryStorage) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isOptimizingMemoryStorage = true) }
+            val outcome = runCatching { optimizer.optimizeNow() }.getOrNull()
+            if (outcome != null) {
+                val summary = buildString {
+                    append("Evicted ${outcome.evictedConnectionPools} socket pool(s)")
+                    append(" • Pruned ${outcome.cachePrune.deletedFiles} cache file(s)")
+                    append(" & ${outcome.dbCompaction.prunedHealthLogs} old log(s)")
+                    append(" • Reclaimed ${PlayMemoryPolicyEvaluator.formatBytes(outcome.totalReclaimedBytes)}")
+                }
+                _uiState.update {
+                    it.copy(
+                        isOptimizingMemoryStorage = false,
+                        memoryStorageVitals = outcome.updatedReport,
+                        lastMemoryOptimizationSummary = summary
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(isOptimizingMemoryStorage = false) }
+            }
+        }
+    }
 
     fun updateSocketLabTargetConnections(targetConnections: Long) {
         _uiState.update { state ->
@@ -356,7 +407,8 @@ class DiagnosticsViewModel(
             diagnosticsEngine: NetworkDiagnosticsEngine,
             settingsRepository: SettingsRepository,
             historyRepository: HistoryRepository,
-            cloudSyncPreferencesRepository: CloudSyncPreferencesRepository? = null
+            cloudSyncPreferencesRepository: CloudSyncPreferencesRepository? = null,
+            memoryAndStorageOptimizer: MemoryAndStorageOptimizer? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -364,7 +416,8 @@ class DiagnosticsViewModel(
                     diagnosticsEngine = diagnosticsEngine,
                     settingsRepository = settingsRepository,
                     historyRepository = historyRepository,
-                    cloudSyncPreferencesRepository = cloudSyncPreferencesRepository
+                    cloudSyncPreferencesRepository = cloudSyncPreferencesRepository,
+                    memoryAndStorageOptimizer = memoryAndStorageOptimizer
                 ) as T
             }
         }

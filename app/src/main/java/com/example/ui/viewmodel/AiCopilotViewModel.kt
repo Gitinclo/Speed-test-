@@ -430,8 +430,10 @@ class AiCopilotViewModel(
                     sessionRedactedCount = it.sessionRedactedCount + scrubbedPrompt.redactedCount
                 )
             }
+            var decodedBitmap: android.graphics.Bitmap? = null
             try {
                 val bitmap = BitmapDownscaler.decodeAndScaleFromUri(context.applicationContext, uri)
+                decodedBitmap = bitmap
                 val (fullAnalysis, modelUsed) = aiRepository.streamVisionAnalysis(
                     bitmap = bitmap,
                     userPrompt = scrubbedPrompt.text,
@@ -456,6 +458,10 @@ class AiCopilotViewModel(
                 Log.e(TAG, "Vision analysis failed", e)
                 _uiState.update {
                     it.copy(visionState = StreamTextUiState.Error(e.localizedMessage ?: "Failed to analyze image."))
+                }
+            } finally {
+                decodedBitmap?.let { bmp ->
+                    if (!bmp.isRecycled) bmp.recycle()
                 }
             }
         }

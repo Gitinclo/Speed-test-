@@ -60,6 +60,7 @@ import com.example.domain.diagnostics.ProtocolSuiteTarget
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.StackPreference
 import com.example.ui.components.ConcurrencyBenchmarkCard
+import com.example.ui.components.MemoryAndStorageVitalsCard
 import com.example.ui.components.ProFeatureLockOverlay
 import com.example.ui.components.ProtocolBurstPrivacyCard
 import com.example.ui.components.SocketEfficiencyLabCard
@@ -96,6 +97,8 @@ fun DiagnosticsScreen(
     onRunTlsPqcAudit: () -> Unit = {},
     onSelectProtocolTarget: (ProtocolSuiteTarget) -> Unit = {},
     onRunProtocolSuiteAudit: () -> Unit = {},
+    onRefreshMemoryVitals: () -> Unit = {},
+    onOptimizeMemoryStorage: () -> Unit = {},
     onAiAnalyzeDiagnostics: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -259,6 +262,15 @@ fun DiagnosticsScreen(
                 state = uiState.protocolSuiteAudit,
                 onSelectTarget = onSelectProtocolTarget,
                 onRunAudit = onRunProtocolSuiteAudit
+            )
+
+            // Module 8: Live Android Vitals RAM & ROM Optimizer (Play Feb 2027 Compliance)
+            MemoryAndStorageVitalsCard(
+                report = uiState.memoryStorageVitals,
+                isOptimizing = uiState.isOptimizingMemoryStorage,
+                lastOptimizationMessage = uiState.lastMemoryOptimizationSummary,
+                onRefresh = onRefreshMemoryVitals,
+                onOptimizeNow = onOptimizeMemoryStorage
             )
 
             Spacer(modifier = Modifier.height(16.dp))

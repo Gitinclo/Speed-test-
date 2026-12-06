@@ -7,6 +7,8 @@ import com.example.data.ai.FirebaseAiCopilotRepository
 import com.example.data.cloud.CloudControlPlaneClient
 import com.example.data.cloud.CloudSyncPreferencesRepository
 import com.example.data.cloud.pulseNetCloudSyncDataStore
+import com.example.data.integrations.IntegrationsRepository
+import com.example.data.integrations.pulseNetIntegrationsDataStore
 import com.example.data.local.HistoryRepository
 import com.example.data.local.NetworkHealthRepository
 import com.example.data.local.PulseNetDatabase
@@ -21,6 +23,7 @@ import com.example.data.subscription.PlayBillingClientManager
 import com.example.data.subscription.SubscriptionRepository
 import com.example.data.subscription.pulseNetGuardrailQuotaDataStore
 import com.example.data.subscription.pulseNetSubscriptionDataStore
+import com.example.data.system.MemoryAndStorageOptimizer
 import com.example.domain.security.TelemetryIntegritySigner
 import com.example.worker.BackgroundMonitorScheduler
 import okhttp3.OkHttpClient
@@ -67,9 +70,27 @@ class AppContainer(context: Context) {
             signer = telemetryIntegritySigner
         )
     }
+    val integrationsRepository: IntegrationsRepository by lazy {
+        IntegrationsRepository(
+            dataStore = appContext.pulseNetIntegrationsDataStore,
+            auditLedgerDao = database.integrationAuditLedgerDao(),
+            subscriptionRepository = subscriptionRepository,
+            integritySigner = telemetryIntegritySigner,
+            okHttpClient = okHttpClient
+        )
+    }
     val latencyTracker: LatencyTracker by lazy { LatencyTracker(okHttpClient = okHttpClient) }
-    val speedTestEngine: SpeedTestEngine by lazy {
+    private val speedTestEngineLazy = lazy {
         SpeedTestEngine(okHttpClient = okHttpClient, latencyTracker = latencyTracker)
+    }
+    val speedTestEngine: SpeedTestEngine by speedTestEngineLazy
+    val memoryAndStorageOptimizer: MemoryAndStorageOptimizer by lazy {
+        MemoryAndStorageOptimizer(
+            context = appContext,
+            databaseProvider = { database },
+            speedTestEngineProvider = { speedTestEngine },
+            isSpeedTestEngineInitialized = { speedTestEngineLazy.isInitialized() }
+        )
     }
     val networkDiagnosticsEngine: NetworkDiagnosticsEngine by lazy {
         NetworkDiagnosticsEngine(
@@ -108,6 +129,20 @@ class PulseNetApplication : Application() {
         // Ensure periodic Subscription Expiration Sweeper is registered
         runCatching {
             container.backgroundMonitorScheduler.ensureExpirationSweeperScheduled()
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::container.isInitialized) {
+            runCatching { container.memoryAndStorageOptimizer.onTrimMemory(level) }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::container.isInitialized) {
+            runCatching { container.memoryAndStorageOptimizer.onLowMemory() }
         }
     }
 }

@@ -75,7 +75,10 @@ class PlayBillingClientManager(
     private val billingClient: BillingClient = BillingClient.newBuilder(appContext)
         .setListener(this)
         .enablePendingPurchases(
+            // Play Billing Library 7.1.1 mandates enableOneTimeProducts() on PendingPurchasesParams.Builder;
+            // PulseNet strictly queries SUBS-only products and permanently rejects all one-time/lifetime SKUs.
             PendingPurchasesParams.newBuilder()
+                .enableOneTimeProducts()
                 .enablePrepaidPlans()
                 .build()
         )
@@ -114,7 +117,8 @@ class PlayBillingClientManager(
     private suspend fun queryCatalogProducts() {
         val subsProducts = listOf(
             SubscriptionTier.PRO_MONTHLY,
-            SubscriptionTier.PRO_ANNUAL
+            SubscriptionTier.PRO_ANNUAL,
+            SubscriptionTier.ENTERPRISE_MONTHLY
         ).mapNotNull { tier ->
             tier.productId?.let { id ->
                 QueryProductDetailsParams.Product.newBuilder()

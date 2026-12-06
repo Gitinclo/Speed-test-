@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.PulseNetApplication
 import com.example.data.network.BackendEndpoints
+import com.example.data.system.MemoryAndStorageOptimizer
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.NetworkEnvironment
 import com.example.domain.model.NetworkHealthLog
@@ -87,9 +88,13 @@ class NetworkMonitorWorker(
 
             container.networkHealthRepository.logHealth(logEntry)
 
-            // Keep Room storage bounded to the trailing 30 days
+            // Keep Room storage bounded to the trailing 30 days & <= 500 health rows, and compact WAL + share cache
             val cutoffMillis = now - TimeUnit.DAYS.toMillis(RETENTION_DAYS)
             container.networkHealthRepository.pruneOlderThan(cutoffMillis)
+            runCatching {
+                MemoryAndStorageOptimizer.pruneShareCache(applicationContext.cacheDir)
+                container.memoryAndStorageOptimizer.compactRoomDatabase()
+            }
 
             Result.success()
         } catch (_: Exception) {

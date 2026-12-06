@@ -49,16 +49,30 @@ enum class SubscriptionTier(
         billingPeriodDays = 365,
         billingCadenceLabel = "per year ($2.50/mo)",
         highlightBadge = "BEST VALUE • SAVE 37%"
+    ),
+    ENTERPRISE_MONTHLY(
+        productId = "pulsenet_enterprise_monthly",
+        displayName = "Enterprise Monthly",
+        shortBadge = "ENT",
+        fallbackPriceLabel = "$19.99",
+        defaultPriceMinor = 1999L,
+        defaultCurrencyCode = MoneyMinorUnits.DEFAULT_CURRENCY,
+        billingPeriodDays = 30,
+        billingCadenceLabel = "per month • 100K events & CMEK",
+        highlightBadge = "ENTERPRISE API & COMPLIANCE"
     );
 
     val isPaidTier: Boolean
         get() = this != FREE
 
+    val isEnterpriseTier: Boolean
+        get() = this == ENTERPRISE_MONTHLY
+
     val defaultPrice: MoneyMinorUnits
         get() = MoneyMinorUnits(defaultPriceMinor, defaultCurrencyCode)
 
     companion object {
-        val paidTiers: List<SubscriptionTier> = listOf(PRO_ANNUAL, PRO_MONTHLY)
+        val paidTiers: List<SubscriptionTier> = listOf(PRO_ANNUAL, PRO_MONTHLY, ENTERPRISE_MONTHLY)
 
         fun fromProductId(productId: String?): SubscriptionTier? {
             val clean = productId?.trim().orEmpty()
@@ -121,7 +135,9 @@ enum class ProFeature(val displayName: String) {
     PDF_EVIDENCE_REPORT("ISP Proof PDF Reports"),
     SLA_ALERTS("ISP SLA Speed-Drop Alerts"),
     DEEP_DIAGNOSTICS_DUAL_STACK("IPv4/IPv6 Dual-Stack & CGNAT Probe"),
-    DEEP_DIAGNOSTICS_MULTI_REGION("Multi-Region Path Latency Matrix")
+    DEEP_DIAGNOSTICS_MULTI_REGION("Multi-Region Path Latency Matrix"),
+    SIGNED_WEBHOOKS_PRO("Signed Webhooks & 10K Metered Events/Mo"),
+    ENTERPRISE_INTEGRATIONS("Enterprise API Quotas, CMEK & Residency")
 }
 
 /**
@@ -172,8 +188,14 @@ data class EntitlementState(
         }
     }
 
+    fun hasEnterpriseAccess(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        tier.isEnterpriseTier && hasProAccess(nowMillis)
+
     fun canUse(feature: ProFeature, nowMillis: Long = System.currentTimeMillis()): Boolean =
-        hasProAccess(nowMillis)
+        when (feature) {
+            ProFeature.ENTERPRISE_INTEGRATIONS -> hasEnterpriseAccess(nowMillis)
+            else -> hasProAccess(nowMillis)
+        }
 
     val needsBillingAttention: Boolean
         get() = status == SubscriptionStatus.GRACE_PERIOD ||

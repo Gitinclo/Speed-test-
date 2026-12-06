@@ -17,13 +17,15 @@ export const PLAY_NOTIFICATION_TO_STATUS = new Map([
 
 export const ALLOWED_SUBSCRIPTION_IDS = new Set([
   "pulsenet_pro_monthly",
-  "pulsenet_pro_annual"
+  "pulsenet_pro_annual",
+  "pulsenet_enterprise_monthly"
 ]);
 
 export const ALLOWED_RECURRING_TIERS = new Set([
   "FREE",
   "PRO_MONTHLY",
-  "PRO_ANNUAL"
+  "PRO_ANNUAL",
+  "ENTERPRISE_MONTHLY"
 ]);
 
 export function mapSubscriptionIdToTier(subscriptionId) {
@@ -31,6 +33,7 @@ export function mapSubscriptionIdToTier(subscriptionId) {
   if (!normalized || normalized.includes("lifetime") || !ALLOWED_SUBSCRIPTION_IDS.has(normalized)) {
     return null;
   }
+  if (normalized === "pulsenet_enterprise_monthly") return "ENTERPRISE_MONTHLY";
   if (normalized === "pulsenet_pro_annual") return "PRO_ANNUAL";
   if (normalized === "pulsenet_pro_monthly") return "PRO_MONTHLY";
   return null;
