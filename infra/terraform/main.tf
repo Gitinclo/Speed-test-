@@ -25,6 +25,7 @@ locals {
     "secretmanager.googleapis.com",
     "firestore.googleapis.com",
     "iam.googleapis.com",
+    "compute.googleapis.com",
   ]
 }
 
@@ -162,6 +163,10 @@ resource "google_cloud_run_v2_service" "control_plane" {
         value = "true"
       }
       env {
+        name  = "PULSENET_REQUIRE_PAYLOAD_ENCRYPTION"
+        value = "false"
+      }
+      env {
         name  = "PLAY_RTDN_OIDC_AUDIENCE"
         value = var.rtdn_oidc_audience
       }
@@ -250,4 +255,13 @@ resource "google_billing_budget" "monthly_inr_cap" {
   }
 
   depends_on = [google_project_service.enabled_apis]
+}
+
+# Edge HTTPS SSL Policy enforcing TLS 1.3 minimum (Google Frontend negotiates X25519MLKEM768 hybrid PQC automatically)
+resource "google_compute_ssl_policy" "pulsenet_pqc_tls13" {
+  name            = "pulsenet-pqc-tls13-${var.environment}"
+  description     = "Enforces TLS 1.3 minimum and modern AEAD suites for PulseNet edge termination with GFE hybrid ML-KEM-768 PQC."
+  profile         = "RESTRICTED"
+  min_tls_version = "TLS_1_3"
+  depends_on      = [google_project_service.enabled_apis]
 }

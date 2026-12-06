@@ -932,56 +932,194 @@ test("SlabSlidingWindowRateLimiter wraps ring slots, evicts LRU keys under press
   }
 });
 
+test("POST/GET /v1/sync/telemetry supports AES-256-GCM HKDF envelopes, rejects tampered/AAD-mismatched ciphertexts, and enforces strict mode", async () => {
+  const {
+    ENVELOPE_VERSION,
+    encryptTelemetryEnvelope,
+    decryptTelemetryEnvelope
+  } = await import("../lib/envelopeCrypto.mjs");
 
-test("SlabSlidingWindowRateLimiter wraps ring slots, evicts LRU keys under pressure, and powers /v1/runtime/footprint", async () => {
-  const { SlabSlidingWindowRateLimiter } = await import("../lib/slabRingLimiter.mjs");
-
-  const limiter = new SlabSlidingWindowRateLimiter({
-    maxRequests: 3,
-    windowMs: 1_000,
-    maxTrackedKeys: 2
+  const deviceKey = Buffer.alloc(32, 0x42);
+  const keyId = sha256Hex(deviceKey).slice(0, 12);
+  const srv = await startTestServer({
+    requireRegisteredDeviceKeys: true,
+    requirePayloadEncryption: true,
+    registeredDeviceKeys: new Map([[keyId, deviceKey]])
   });
 
-  // Ring buffer fill and reject at capacity
-  assert.equal(limiter.consume("dev_a", 100).allowed, true);
-  assert.equal(limiter.consume("dev_a", 200).allowed, true);
-  assert.equal(limiter.consume("dev_a", 300).allowed, true);
-  const rejected = limiter.consume("dev_a", 400);
-  assert.equal(rejected.allowed, false);
-  assert.ok(rejected.retryAfterSeconds >= 1);
+  try {
+    const now = Date.now();
+    const path = "/v1/sync/telemetry";
 
-  // Advance clock past first timestamp (100) so circular ring head advances & wraps cleanly
-  assert.equal(limiter.consume("dev_a", 1_150).allowed, true);
-  assert.equal(limiter.remaining("dev_a", 1_150), 0);
+    // 1. Plaintext POST must be rejected when PULSENET_REQUIRE_PAYLOAD_ENCRYPTION=true
+    const plaintextNonce = "nonce_plain_001";
+    const plaintextBody = JSON.stringify({
+      deviceKeyId: keyId,
+      clientTimestampMillis: now,
+      idempotencyNonce: plaintextNonce,
+      records: [
+        {
+          recordTimestampMillis: now - 1_000,
+          downloadMbps: 300.5,
+          uploadMbps: 120.2,
+          pingMs: 11.4,
+          jitterMs: 1.2,
+          networkType: "WIFI",
+          redactedNetworkLabel: "Wi-Fi (Redacted)",
+          serverRegion: "BOM",
+          dataUsedMb: 42.0
+        }
+      ]
+    });
+    const plainResp = await fetch(`${srv.baseUrl}${path}`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path,
+        rawBody: plaintextBody,
+        keyId,
+        keyBytes: deviceKey,
+        timestampMs: now,
+        nonce: plaintextNonce
+      }),
+      body: plaintextBody
+    });
+    assert.equal(plainResp.status, 400);
 
-  // Fill second slot, then add third key to trigger bounded LRU eviction without growing slab
-  assert.equal(limiter.consume("dev_b", 1_160).allowed, true);
-  assert.equal(limiter.consume("dev_c", 1_170).allowed, true);
+    // 2. Valid AES-256-GCM encrypted envelope succeeds
+    const encNonce = "nonce_aead_001";
+    const records = [
+      {
+        recordTimestampMillis: now - 500,
+        downloadMbps: 615.8,
+        uploadMbps: 240.4,
+        pingMs: 8.9,
+        jitterMs: 0.9,
+        networkType: "WIFI",
+        redactedNetworkLabel: "HomeFiber",
+        serverRegion: "BOM",
+        dataUsedMb: 64.0
+      }
+    ];
+    const envelope = encryptTelemetryEnvelope({
+      plaintextJson: JSON.stringify(records),
+      masterDeviceKeyBytes: deviceKey,
+      keyId,
+      timestampMs: now,
+      nonce: encNonce,
+      method: "POST",
+      path
+    });
+    const encBody = JSON.stringify({
+      deviceKeyId: keyId,
+      clientTimestampMillis: now,
+      idempotencyNonce: encNonce,
+      records: [],
+      encryptedEnvelope: envelope
+    });
+    const encResp = await fetch(`${srv.baseUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "X-PulseNet-Payload-Encryption": ENVELOPE_VERSION,
+        ...buildSignedHeaders({
+          method: "POST",
+          path,
+          rawBody: encBody,
+          keyId,
+          keyBytes: deviceKey,
+          timestampMs: now,
+          nonce: encNonce
+        })
+      },
+      body: encBody
+    });
+    assert.equal(encResp.status, 200);
+    const encResult = await encResp.json();
+    assert.equal(encResult.acceptedCount, 1);
+    assert.equal(encResult.payloadEncrypted, true);
 
-  const stats = limiter.stats();
-  assert.equal(stats.implementation, "typed-array-ring-slab");
-  assert.equal(stats.metadataBytesPerSlot, 16);
-  assert.equal(stats.trackedKeys, 2);
-  assert.equal(stats.allocatedRings, 2);
-  assert.ok(stats.totalEvicted >= 1);
-  assert.equal(stats.totalRejected, 1);
+    // 3. Replaying valid envelope with different nonce (AAD mismatch) must fail closed
+    const wrongNonce = "nonce_aead_002";
+    const mismatchBody = JSON.stringify({
+      deviceKeyId: keyId,
+      clientTimestampMillis: now,
+      idempotencyNonce: wrongNonce,
+      records: [],
+      encryptedEnvelope: envelope
+    });
+    const mismatchResp = await fetch(`${srv.baseUrl}${path}`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path,
+        rawBody: mismatchBody,
+        keyId,
+        keyBytes: deviceKey,
+        timestampMs: now,
+        nonce: wrongNonce
+      }),
+      body: mismatchBody
+    });
+    assert.equal(mismatchResp.status, 400);
 
-  // Verify live /v1/runtime/footprint endpoint exposes tuned HTTP & slab stats
+    // 4. GET /v1/sync/telemetry with X-PulseNet-Accept-Encryption returns decryptable AES-256-GCM envelope
+    const getNonce = "nonce_get_aead_001";
+    const getResp = await fetch(`${srv.baseUrl}${path}?since=0&limit=10`, {
+      method: "GET",
+      headers: {
+        "X-PulseNet-Accept-Encryption": ENVELOPE_VERSION,
+        ...buildSignedHeaders({
+          method: "GET",
+          path,
+          rawBody: "",
+          keyId,
+          keyBytes: deviceKey,
+          timestampMs: now,
+          nonce: getNonce
+        })
+      }
+    });
+    assert.equal(getResp.status, 200);
+    const getPayload = await getResp.json();
+    assert.equal(getPayload.payloadEncrypted, true);
+    assert.equal(getPayload.records.length, 0);
+    assert.equal(getPayload.encryptedEnvelope.version, ENVELOPE_VERSION);
+
+    const decrypted = decryptTelemetryEnvelope({
+      envelope: getPayload.encryptedEnvelope,
+      masterDeviceKeyBytes: deviceKey,
+      keyId,
+      timestampMs: now,
+      nonce: getNonce,
+      method: "GET",
+      path
+    });
+    assert.equal(decrypted.ok, true);
+    const parsedRecords = JSON.parse(decrypted.plaintextJson);
+    assert.equal(parsedRecords.length, 1);
+    assert.equal(parsedRecords[0].downloadMbps, 615.8);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("GET /v1/security/crypto-posture advertises hybrid TLS 1.3 PQC posture and security headers", async () => {
   const srv = await startTestServer({
-    rateLimiter: limiter,
-    keepAliveTimeoutMs: 15_000,
-    maxConnections: 1_024
+    requirePayloadEncryption: false
   });
   try {
-    const resp = await fetch(`${srv.baseUrl}/v1/runtime/footprint`);
+    const resp = await fetch(`${srv.baseUrl}/v1/security/crypto-posture`);
     assert.equal(resp.status, 200);
-    const body = await resp.json();
-    assert.equal(body.httpTuning.keepAliveTimeoutMs, 15_000);
-    assert.equal(body.httpTuning.maxConnections, 1_024);
-    assert.equal(body.rateLimiter.implementation, "typed-array-ring-slab");
-    assert.equal(body.rateLimiter.metadataBytesPerSlot, 16);
-    assert.ok(body.memory.rssBytes > 0);
-    assert.ok(body.peakConnections >= 1);
+    assert.match(resp.headers.get("strict-transport-security") ?? "", /max-age=63072000/);
+    assert.match(resp.headers.get("x-pulsenet-crypto-policy") ?? "", /tls1\.3-hybrid-pqc/);
+
+    const posture = await resp.json();
+    assert.equal(posture.tlsMinVersion, "TLSv1.3");
+    assert.ok(posture.preferredKeyExchangeGroups.includes("X25519MLKEM768"));
+    assert.equal(posture.payloadEncryption.cipher, "AES-256-GCM");
+    assert.equal(posture.payloadEncryption.kdf, "HKDF-SHA256");
+    assert.equal(posture.payloadEncryption.postGroverSecurityBits, 128);
+    assert.equal(posture.payloadEncryption.mode, "hybrid-with-fallback");
   } finally {
     await srv.close();
   }

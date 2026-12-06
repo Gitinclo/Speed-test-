@@ -14,7 +14,9 @@ import com.example.domain.cloud.CloudSyncStatus
 import com.example.domain.cloud.IndiaCloudCostEstimate
 import com.example.domain.cloud.IndiaCloudCostEstimator
 import com.example.domain.cloud.IndiaTaxProfile
+import com.example.domain.security.DeviceKeyVaultMetadata
 import com.example.domain.security.EndpointValidationResult
+import com.example.domain.security.KeyProtectionTier
 import com.example.domain.security.TelemetryIntegritySigner
 import com.example.domain.subscription.BillingEvent
 import com.example.domain.subscription.BillingEventType
@@ -37,6 +39,13 @@ data class CloudSyncUiState(
     val statusBanner: String? = null,
     val isBannerError: Boolean = false,
     val deviceKeyFingerprint: String = "",
+    val keyVaultMetadata: DeviceKeyVaultMetadata = DeviceKeyVaultMetadata(
+        keyFingerprint = "",
+        protectionTier = KeyProtectionTier.TEE_HARDWARE,
+        keyEpoch = 1,
+        rotatedAtMillis = 0L,
+        migratedFromLegacyPlaintext = false
+    ),
     val costEstimate: IndiaCloudCostEstimate = IndiaCloudCostEstimator.estimateMonthly(
         taxProfile = IndiaTaxProfile.INDIVIDUAL_B2C_OIDAR,
         intraStateGst = true,
@@ -57,14 +66,15 @@ class CloudSyncViewModel(
     private val transientBusy = MutableStateFlow(false)
     private val transientStatus = MutableStateFlow<CloudSyncStatus?>(null)
     private val transientBanner = MutableStateFlow<Pair<String, Boolean>?>(null)
-    private val keyFingerprint: String by lazy { telemetryIntegritySigner.keyFingerprint() }
+    private val vaultMetadataFlow = MutableStateFlow(telemetryIntegritySigner.vaultMetadata())
 
     val uiState: StateFlow<CloudSyncUiState> = combine(
         cloudSyncPreferencesRepository.observePreferences(),
         transientBusy,
         transientStatus,
-        transientBanner
-    ) { prefs, busy, overrideStatus, banner ->
+        transientBanner,
+        vaultMetadataFlow
+    ) { prefs, busy, overrideStatus, banner, vaultMeta ->
         val derivedStatus = overrideStatus ?: when {
             !prefs.cloudSyncEnabled -> CloudSyncStatus.LOCAL_ONLY
             prefs.dailySyncCallsUsed >= prefs.dailySyncCallsLimit -> CloudSyncStatus.RATE_LIMITED
@@ -82,13 +92,17 @@ class CloudSyncViewModel(
             isBusy = busy,
             statusBanner = banner?.first,
             isBannerError = banner?.second ?: false,
-            deviceKeyFingerprint = keyFingerprint,
+            deviceKeyFingerprint = vaultMeta.keyFingerprint,
+            keyVaultMetadata = vaultMeta,
             costEstimate = estimate
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = CloudSyncUiState(deviceKeyFingerprint = keyFingerprint)
+        initialValue = CloudSyncUiState(
+            deviceKeyFingerprint = vaultMetadataFlow.value.keyFingerprint,
+            keyVaultMetadata = vaultMetadataFlow.value
+        )
     )
 
     fun setCloudSyncEnabled(enabled: Boolean) {
@@ -138,6 +152,33 @@ class CloudSyncViewModel(
         }
     }
 
+    fun setPayloadEncryptionEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            cloudSyncPreferencesRepository.setPayloadEncryptionEnabled(enabled)
+            transientBanner.value = if (enabled) {
+                "AES-256-GCM payload envelope encryption enabled for telemetry sync." to false
+            } else {
+                "Switched telemetry sync to signed hybrid fallback mode (TLS 1.3 transport only)." to false
+            }
+        }
+    }
+
+    fun rotateDeviceKey() {
+        viewModelScope.launch {
+            runCatching {
+                telemetryIntegritySigner.rotateDeviceKey()
+            }.onSuccess { updated ->
+                vaultMetadataFlow.value = updated
+                transientStatus.value = null
+                transientBanner.value =
+                    "Rotated device key to Epoch #${updated.keyEpoch} (${updated.keyFingerprint}, ${updated.protectionTier.label}). Re-register Key ID if strict mode is active." to false
+            }.onFailure { err ->
+                transientStatus.value = CloudSyncStatus.ERROR
+                transientBanner.value = (err.message ?: "Device key rotation failed.") to true
+            }
+        }
+    }
+
     fun syncTelemetryNow() {
         viewModelScope.launch {
             val prefs = cloudSyncPreferencesRepository.getPreferences()
@@ -175,7 +216,8 @@ class CloudSyncViewModel(
                     val result = cloudControlPlaneClient.syncTelemetryBatch(
                         baseUrl = prefs.controlPlaneBaseUrl,
                         records = unsynced,
-                        redactSensitive = settings.redactSensitiveExports
+                        redactSensitive = settings.redactSensitiveExports,
+                        encryptPayload = prefs.payloadEncryptionEnabled
                     )
                 ) {
                     is CloudApiResult.Success -> {
@@ -189,9 +231,14 @@ class CloudSyncViewModel(
                             bytesReceived = result.bytesReceived,
                             serverRegion = result.data.region
                         )
+                        val encryptionTag = if (result.data.payloadEncrypted || prefs.payloadEncryptionEnabled) {
+                            " • AES-256-GCM"
+                        } else {
+                            ""
+                        }
                         transientStatus.value = CloudSyncStatus.SYNCED
                         transientBanner.value =
-                            "Synced ${result.data.acceptedCount} record(s) to ${result.data.region} (${result.bytesSent} B sent)." to false
+                            "Synced ${result.data.acceptedCount} record(s) to ${result.data.region}$encryptionTag (${result.bytesSent} B sent)." to false
                     }
                     is CloudApiResult.RateLimited -> {
                         transientStatus.value = CloudSyncStatus.RATE_LIMITED

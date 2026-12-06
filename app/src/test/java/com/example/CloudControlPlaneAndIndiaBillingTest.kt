@@ -197,7 +197,8 @@ class CloudControlPlaneAndIndiaBillingTest {
             val syncResult = client.syncTelemetryBatch(
                 baseUrl = "http://127.0.0.1:$port",
                 records = listOf(sampleRecord),
-                redactSensitive = true
+                redactSensitive = true,
+                encryptPayload = false
             )
             assertTrue(syncResult is CloudApiResult.Success)
             val ok = syncResult as CloudApiResult.Success

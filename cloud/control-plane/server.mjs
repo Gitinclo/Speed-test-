@@ -1,6 +1,14 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import https from "node:https";
 import { pathToFileURL } from "node:url";
+import {
+  ENVELOPE_VERSION,
+  PREFERRED_HYBRID_PQC_GROUPS,
+  buildCryptoPostureReport,
+  decryptTelemetryEnvelope,
+  encryptTelemetryEnvelope
+} from "./lib/envelopeCrypto.mjs";
 import { FirestoreRestControlPlaneStore } from "./lib/firestoreStore.mjs";
 import { createStructuredLogger } from "./lib/logger.mjs";
 import { GoogleOidcVerifier } from "./lib/oidc.mjs";
@@ -17,11 +25,6 @@ import { ALLOWED_SUBSCRIPTION_IDS, ControlPlaneStore } from "./lib/store.mjs";
 
 const MAX_BATCH_RECORDS = 50;
 const DEFAULT_ALLOWED_PACKAGE_NAME = "com.aistudio.pulsenet.kxwrmq";
-const STATIC_NOT_FOUND_BODY = Buffer.from(JSON.stringify({ error: "Not found" }), "utf8");
-const STATIC_INTERNAL_ERROR_BODY = Buffer.from(
-  JSON.stringify({ error: "Internal control-plane error." }),
-  "utf8"
-);
 const STATIC_NOT_FOUND_BODY = Buffer.from(JSON.stringify({ error: "Not found" }), "utf8");
 const STATIC_INTERNAL_ERROR_BODY = Buffer.from(
   JSON.stringify({ error: "Internal control-plane error." }),
@@ -118,6 +121,20 @@ export function createControlPlaneServer(options = {}) {
       ? Boolean(options.requireRegisteredDeviceKeys)
       : (process.env.PULSENET_REQUIRE_REGISTERED_KEYS ?? "true").toLowerCase() !== "false";
 
+  const requirePayloadEncryption =
+    options.requirePayloadEncryption !== undefined
+      ? Boolean(options.requirePayloadEncryption)
+      : (process.env.PULSENET_REQUIRE_PAYLOAD_ENCRYPTION ?? "false").toLowerCase() === "true";
+
+  const tlsCertPem = options.tlsCertPem ?? process.env.PULSENET_TLS_CERT_PEM ?? "";
+  const tlsKeyPem = options.tlsKeyPem ?? process.env.PULSENET_TLS_KEY_PEM ?? "";
+  const tlsMinVersion = options.tlsMinVersion ?? process.env.PULSENET_TLS_MIN_VERSION ?? "TLSv1.3";
+  const tlsEcdhCurves =
+    options.tlsEcdhCurves ??
+    process.env.PULSENET_TLS_ECDH_CURVES ??
+    PREFERRED_HYBRID_PQC_GROUPS.join(":");
+  const nativeTlsEnabled = Boolean(tlsCertPem && tlsKeyPem);
+
   const nowProvider = options.nowProvider ?? (() => Date.now());
   const logger =
     options.logger ??
@@ -189,9 +206,19 @@ export function createControlPlaneServer(options = {}) {
     };
   };
 
-  const server = http.createServer(async (req, res) => {
+  const getCryptoPosture = () =>
+    buildCryptoPostureReport({
+      region,
+      requirePayloadEncryption,
+      strictKeyRegistration: requireRegisteredDeviceKeys,
+      nativeTlsEnabled,
+      tlsMinVersion,
+      tlsEcdhCurves
+    });
+
+  const requestHandler = async (req, res) => {
     const requestId = crypto.randomUUID();
-    const reqUrl = new URL(req.url ?? "/", "http://localhost");
+    const reqUrl = new URL(req.url ?? "/", nativeTlsEnabled ? "https://localhost" : "http://localhost");
     const path = reqUrl.pathname;
     const method = (req.method ?? "GET").toUpperCase();
 
@@ -204,9 +231,14 @@ export function createControlPlaneServer(options = {}) {
           storageBackend,
           rtdnAuthMode,
           strictKeyRegistration: requireRegisteredDeviceKeys,
+          payloadEncryptionMode: requirePayloadEncryption ? "strict-required" : "hybrid-with-fallback",
           activeConnections,
           speedTestEdgeRouting: "Cloudflare Edge ($0 Origin Egress)"
         });
+      }
+
+      if (method === "GET" && path === "/v1/security/crypto-posture") {
+        return sendJson(res, 200, requestId, getCryptoPosture());
       }
 
       if (method === "GET" && path === "/v1/runtime/footprint") {
@@ -302,9 +334,30 @@ export function createControlPlaneServer(options = {}) {
         const since = Math.max(0, Number(reqUrl.searchParams.get("since") ?? "0") || 0);
         const limit = Math.max(1, Math.min(200, Number(reqUrl.searchParams.get("limit") ?? "50") || 50));
         const records = await store.queryTelemetrySince(auth.keyId, since, limit);
+        const acceptEncryption = String(req.headers["x-pulsenet-accept-encryption"] ?? "").trim();
+        const deviceKeyBytes = await store.getDeviceKey(auth.keyId);
+        if (acceptEncryption === ENVELOPE_VERSION && deviceKeyBytes) {
+          const encryptedEnvelope = encryptTelemetryEnvelope({
+            plaintextJson: JSON.stringify(records),
+            masterDeviceKeyBytes: deviceKeyBytes,
+            keyId: auth.keyId,
+            timestampMs: auth.timestampMs,
+            nonce: auth.nonce,
+            method,
+            path
+          });
+          return sendJson(res, 200, requestId, {
+            region: `${region} (Mumbai)`,
+            records: [],
+            encryptedEnvelope,
+            payloadEncrypted: true,
+            remainingWindowQuota: quota.remaining
+          });
+        }
         return sendJson(res, 200, requestId, {
           region: `${region} (Mumbai)`,
           records,
+          payloadEncrypted: false,
           remainingWindowQuota: quota.remaining
         });
       }
@@ -349,17 +402,58 @@ export function createControlPlaneServer(options = {}) {
         }
 
         if (path === "/v1/sync/telemetry") {
-          if (!Array.isArray(body.records)) {
+          let recordsToIngest = body.records;
+          let payloadEncrypted = false;
+
+          if (body.encryptedEnvelope) {
+            const deviceKeyBytes = await store.getDeviceKey(auth.keyId);
+            if (!deviceKeyBytes) {
+              return sendJson(res, 401, requestId, {
+                error: "Device key must be registered on the control plane to decrypt AES-256-GCM envelopes."
+              });
+            }
+            const decrypted = decryptTelemetryEnvelope({
+              envelope: body.encryptedEnvelope,
+              masterDeviceKeyBytes: deviceKeyBytes,
+              keyId: auth.keyId,
+              timestampMs: auth.timestampMs,
+              nonce: auth.nonce,
+              method,
+              path
+            });
+            if (!decrypted.ok) {
+              logger.warn("telemetry_envelope_decrypt_failed", {
+                requestId,
+                keyId: auth.keyId,
+                reason: decrypted.reason
+              });
+              return sendJson(res, 400, requestId, { error: decrypted.reason });
+            }
+            try {
+              recordsToIngest = JSON.parse(decrypted.plaintextJson);
+            } catch {
+              return sendJson(res, 400, requestId, {
+                error: "Decrypted telemetry envelope did not contain valid JSON."
+              });
+            }
+            payloadEncrypted = true;
+          } else if (requirePayloadEncryption) {
+            return sendJson(res, 400, requestId, {
+              error: `Encrypted ${ENVELOPE_VERSION} telemetry envelope is required by server policy.`
+            });
+          }
+
+          if (!Array.isArray(recordsToIngest)) {
             return sendJson(res, 400, requestId, { error: "Expected 'records' array." });
           }
-          if (body.records.length > MAX_BATCH_RECORDS) {
+          if (recordsToIngest.length > MAX_BATCH_RECORDS) {
             return sendJson(res, 400, requestId, {
               error: `Batch exceeds maximum of ${MAX_BATCH_RECORDS} records.`
             });
           }
           let result;
           try {
-            result = await store.ingestTelemetryBatch(auth.keyId, body.records);
+            result = await store.ingestTelemetryBatch(auth.keyId, recordsToIngest);
           } catch (err) {
             if (String(err?.message ?? "").includes("maximum serialized complexity")) {
               return sendJson(res, 400, requestId, { error: err.message });
@@ -371,7 +465,8 @@ export function createControlPlaneServer(options = {}) {
             deduplicatedCount: result.deduplicatedCount,
             serverWatermarkMillis: result.serverWatermarkMillis,
             region: `${region} (Mumbai)`,
-            remainingWindowQuota: quota.remaining
+            remainingWindowQuota: quota.remaining,
+            payloadEncrypted
           });
         }
 
@@ -504,7 +599,26 @@ export function createControlPlaneServer(options = {}) {
         return sendBuffer(res, 500, requestId, STATIC_INTERNAL_ERROR_BODY);
       }
     }
-  });
+  };
+
+  let server;
+  if (nativeTlsEnabled) {
+    const tlsOptions = {
+      cert: tlsCertPem,
+      key: tlsKeyPem,
+      minVersion: tlsMinVersion,
+      ciphers: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256",
+      ecdhCurve: tlsEcdhCurves
+    };
+    try {
+      server = https.createServer(tlsOptions, requestHandler);
+    } catch {
+      // Safe fallback if local OpenSSL build does not yet recognize ML-KEM group tokens
+      server = https.createServer({ ...tlsOptions, ecdhCurve: "X25519:P-256:P-384" }, requestHandler);
+    }
+  } else {
+    server = http.createServer(requestHandler);
+  }
 
   // High-density HTTP keep-alive & slow-client protection aligned with Cloud Run concurrency
   server.keepAliveTimeout = Number(options.keepAliveTimeoutMs ?? process.env.PULSENET_KEEPALIVE_TIMEOUT_MS ?? 15_000);
@@ -532,7 +646,10 @@ export function createControlPlaneServer(options = {}) {
     storageBackend,
     rtdnAuthMode,
     requireRegisteredDeviceKeys,
-    getRuntimeFootprint
+    requirePayloadEncryption,
+    nativeTlsEnabled,
+    getRuntimeFootprint,
+    getCryptoPosture
   };
 }
 
@@ -589,7 +706,9 @@ function sendBuffer(res, statusCode, requestId, buffer) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
+    "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
     "X-Content-Type-Options": "nosniff",
+    "X-PulseNet-Crypto-Policy": `tls1.3-hybrid-pqc; aead=${ENVELOPE_VERSION}`,
     "X-Request-Id": requestId,
     "Content-Length": buffer.byteLength
   });

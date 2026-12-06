@@ -1,11 +1,9 @@
 package com.example.domain.security
 
 import android.content.Context
-import android.util.Base64
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.subscription.IspSlaReport
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Locale
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -29,16 +27,81 @@ data class SignedReportDigest(
 }
 
 /**
- * Generates and verifies tamper-evident HMAC-SHA256 report seals using a per-installation
- * 256-bit random key persisted in app-private storage (zero hardcoded secrets).
+ * Generates and verifies tamper-evident HMAC-SHA256 report seals and AES-256-GCM telemetry
+ * envelopes using a per-installation 256-bit key protected by [DeviceKeyVault].
  */
 class TelemetryIntegritySigner(
-    private val keyBytesProvider: () -> ByteArray
+    private val keyBytesProvider: () -> ByteArray,
+    private val keyVault: DeviceKeyVault? = null
 ) {
 
     fun keyFingerprint(): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(keyBytesProvider())
         return digest.joinToString("") { b -> String.format(Locale.US, "%02x", b.toInt() and 0xFF) }.take(12)
+    }
+
+    fun vaultMetadata(): DeviceKeyVaultMetadata {
+        return keyVault?.getMetadata() ?: DeviceKeyVaultMetadata(
+            keyFingerprint = keyFingerprint(),
+            protectionTier = KeyProtectionTier.EPHEMERAL,
+            keyEpoch = 1,
+            rotatedAtMillis = 0L,
+            migratedFromLegacyPlaintext = false
+        )
+    }
+
+    fun rotateDeviceKey(nowMillis: Long = System.currentTimeMillis()): DeviceKeyVaultMetadata {
+        val vault = keyVault
+            ?: throw IllegalStateException("Key rotation is only supported when backed by DeviceKeyVault.")
+        return vault.rotateKey(nowMillis)
+    }
+
+    fun encryptTelemetryEnvelope(
+        plaintextJson: String,
+        timestampMillis: Long,
+        nonce: String,
+        method: String,
+        path: String
+    ): EncryptedPayloadEnvelope {
+        val keyBytes = keyBytesProvider()
+        val keyId = DeviceKeyVault.computeFingerprint(keyBytes)
+        val aad = PayloadEnvelopeCipher.buildTelemetryAad(
+            keyId = keyId,
+            timestampMillis = timestampMillis,
+            nonce = nonce,
+            method = method,
+            path = path
+        )
+        return PayloadEnvelopeCipher.encryptJson(
+            plaintextJson = plaintextJson,
+            masterDeviceKey = keyBytes,
+            keyId = keyId,
+            aad = aad
+        )
+    }
+
+    fun decryptTelemetryEnvelope(
+        envelope: EncryptedPayloadEnvelope,
+        timestampMillis: Long,
+        nonce: String,
+        method: String,
+        path: String
+    ): String {
+        val keyBytes = keyBytesProvider()
+        val keyId = DeviceKeyVault.computeFingerprint(keyBytes)
+        val aad = PayloadEnvelopeCipher.buildTelemetryAad(
+            keyId = keyId,
+            timestampMillis = timestampMillis,
+            nonce = nonce,
+            method = method,
+            path = path
+        )
+        return PayloadEnvelopeCipher.decryptToJson(
+            envelope = envelope,
+            masterDeviceKey = keyBytes,
+            keyId = keyId,
+            aad = aad
+        )
     }
 
     fun signCanonicalPayload(
@@ -101,10 +164,6 @@ class TelemetryIntegritySigner(
     }
 
     companion object {
-        private const val PREFS_NAME = "pulsenet_integrity_keystore"
-        private const val KEY_SIGNING_SECRET_B64 = "per_install_hmac_key_b64"
-        private const val KEY_LENGTH_BYTES = 32
-
         fun buildCanonicalSlaPayload(
             records: List<SpeedTestRecord>,
             slaReport: IspSlaReport
@@ -139,22 +198,25 @@ class TelemetryIntegritySigner(
         }
 
         fun forContext(context: Context): TelemetryIntegritySigner {
-            val appContext = context.applicationContext
-            return TelemetryIntegritySigner {
-                val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val existing = prefs.getString(KEY_SIGNING_SECRET_B64, null)
-                if (!existing.isNullOrBlank()) {
-                    Base64.decode(existing, Base64.NO_WRAP)
-                } else {
-                    val freshKey = ByteArray(KEY_LENGTH_BYTES).also { SecureRandom().nextBytes(it) }
-                    val encoded = Base64.encodeToString(freshKey, Base64.NO_WRAP)
-                    prefs.edit().putString(KEY_SIGNING_SECRET_B64, encoded).apply()
-                    freshKey
-                }
-            }
+            val vault = DeviceKeyVault.forContext(context)
+            return TelemetryIntegritySigner(
+                keyBytesProvider = { vault.getOrCreateMasterKeyBytes() },
+                keyVault = vault
+            )
         }
 
-        fun forEphemeralKey(keyBytes: ByteArray): TelemetryIntegritySigner =
-            TelemetryIntegritySigner { keyBytes.copyOf() }
+        fun forVault(vault: DeviceKeyVault): TelemetryIntegritySigner =
+            TelemetryIntegritySigner(
+                keyBytesProvider = { vault.getOrCreateMasterKeyBytes() },
+                keyVault = vault
+            )
+
+        fun forEphemeralKey(keyBytes: ByteArray): TelemetryIntegritySigner {
+            val vault = DeviceKeyVault.forEphemeralKey(keyBytes)
+            return TelemetryIntegritySigner(
+                keyBytesProvider = { vault.getOrCreateMasterKeyBytes() },
+                keyVault = vault
+            )
+        }
     }
 }

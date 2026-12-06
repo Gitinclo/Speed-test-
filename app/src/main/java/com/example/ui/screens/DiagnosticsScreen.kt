@@ -54,11 +54,13 @@ import com.example.domain.diagnostics.DualStackNatResult
 import com.example.domain.diagnostics.LanWanDiagnosticResult
 import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.NatClassification
+import com.example.domain.diagnostics.PqcScanTarget
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.StackPreference
 import com.example.ui.components.ConcurrencyBenchmarkCard
 import com.example.ui.components.ProFeatureLockOverlay
 import com.example.ui.components.SocketEfficiencyLabCard
+import com.example.ui.components.TlsPqcReadinessCard
 import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
@@ -87,6 +89,8 @@ fun DiagnosticsScreen(
     onSelectSocketLabRamGb: (Int) -> Unit = {},
     onSelectConcurrencyPreset: (ConcurrencySweepPreset) -> Unit = {},
     onRunConcurrencyBenchmark: () -> Unit = {},
+    onSelectPqcTarget: (PqcScanTarget) -> Unit = {},
+    onRunTlsPqcAudit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -231,20 +235,12 @@ fun DiagnosticsScreen(
                 onSelectRamBudget = onSelectSocketLabRamGb
             )
 
-            // Module 4: Multi-Connection Concurrency Benchmark (Live Network Sweep)
-            ConcurrencyBenchmarkCard(
-                selectedPreset = uiState.selectedConcurrencyPreset,
-                state = uiState.concurrencyBenchmark,
-                partialTiers = uiState.partialConcurrencyTiers,
-                onSelectPreset = onSelectConcurrencyPreset,
-                onRun = onRunConcurrencyBenchmark
-            )
-
-            // Module 5: Kernel vs. Userspace Socket Efficiency & 16M-Server Memory Lab
-            SocketEfficiencyLabCard(
-                report = uiState.socketLabReport,
-                onSelectTargetConnections = onSelectSocketLabConnections,
-                onSelectRamBudget = onSelectSocketLabRamGb
+            // Module 6: Live TLS 1.3 & Post-Quantum Cryptography (PQC) Readiness Scanner
+            TlsPqcReadinessCard(
+                selectedTarget = uiState.selectedPqcTarget,
+                state = uiState.tlsPqcAudit,
+                onSelectTarget = onSelectPqcTarget,
+                onRunScan = onRunTlsPqcAudit
             )
 
             Spacer(modifier = Modifier.height(16.dp))

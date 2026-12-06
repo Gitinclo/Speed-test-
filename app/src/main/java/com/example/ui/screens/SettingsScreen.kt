@@ -112,6 +112,8 @@ fun SettingsScreen(
     onSelectIndiaTaxProfile: (IndiaTaxProfile) -> Unit = {},
     onSetIntraStateGst: (Boolean) -> Unit = {},
     onSetEstimatedMonthlyGb: (Int) -> Unit = {},
+    onSetPayloadEncryptionEnabled: (Boolean) -> Unit = {},
+    onRotateDeviceKey: () -> Unit = {},
     onRunSweeperNow: () -> Unit = {},
     onTestStaleEvent: () -> Unit = {},
     onTestDuplicateReplay: () -> Unit = {},
@@ -199,6 +201,8 @@ fun SettingsScreen(
                 onSelectTaxProfile = onSelectIndiaTaxProfile,
                 onSetIntraStateGst = onSetIntraStateGst,
                 onSetEstimatedMonthlyGb = onSetEstimatedMonthlyGb,
+                onSetPayloadEncryptionEnabled = onSetPayloadEncryptionEnabled,
+                onRotateDeviceKey = onRotateDeviceKey,
                 initiallyExpanded = true
             )
 

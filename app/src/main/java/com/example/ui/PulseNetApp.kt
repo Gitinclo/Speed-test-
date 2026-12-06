@@ -102,7 +102,8 @@ fun PulseNetApp(
         factory = DiagnosticsViewModel.factory(
             diagnosticsEngine = appContainer.networkDiagnosticsEngine,
             settingsRepository = appContainer.settingsRepository,
-            historyRepository = appContainer.historyRepository
+            historyRepository = appContainer.historyRepository,
+            cloudSyncPreferencesRepository = appContainer.cloudSyncPreferencesRepository
         )
     )
     val settingsViewModel: SettingsViewModel = viewModel(
@@ -336,7 +337,9 @@ fun PulseNetApp(
                             onSelectSocketLabConnections = diagnosticsViewModel::updateSocketLabTargetConnections,
                             onSelectSocketLabRamGb = diagnosticsViewModel::updateSocketLabRamBudget,
                             onSelectConcurrencyPreset = diagnosticsViewModel::selectConcurrencyPreset,
-                            onRunConcurrencyBenchmark = diagnosticsViewModel::runConcurrencyBenchmark
+                            onRunConcurrencyBenchmark = diagnosticsViewModel::runConcurrencyBenchmark,
+                            onSelectPqcTarget = diagnosticsViewModel::selectPqcScanTarget,
+                            onRunTlsPqcAudit = diagnosticsViewModel::runTlsPqcAudit
                         )
                     }
 
@@ -374,6 +377,8 @@ fun PulseNetApp(
                             onSelectIndiaTaxProfile = cloudSyncViewModel::selectTaxProfile,
                             onSetIntraStateGst = cloudSyncViewModel::setIntraStateGst,
                             onSetEstimatedMonthlyGb = cloudSyncViewModel::setEstimatedMonthlySpeedTestGb,
+                            onSetPayloadEncryptionEnabled = cloudSyncViewModel::setPayloadEncryptionEnabled,
+                            onRotateDeviceKey = cloudSyncViewModel::rotateDeviceKey,
                             onRunSweeperNow = subscriptionViewModel::runExpirationSweeperNow,
                             onTestStaleEvent = subscriptionViewModel::testStaleEventGuard,
                             onTestDuplicateReplay = subscriptionViewModel::testDuplicateReplayGuard,

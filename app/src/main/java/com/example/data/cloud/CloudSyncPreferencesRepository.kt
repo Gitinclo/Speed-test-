@@ -52,6 +52,7 @@ class CloudSyncPreferencesRepository(
         val DAILY_CALLS_USED = intPreferencesKey("cloud_daily_calls_used")
         val LAST_VERIFICATION_SUMMARY = stringPreferencesKey("cloud_last_verify_summary")
         val LAST_SERVER_REGION = stringPreferencesKey("cloud_last_server_region")
+        val PAYLOAD_ENCRYPTION_ENABLED = booleanPreferencesKey("cloud_payload_encryption_enabled")
     }
 
     fun observePreferences(
@@ -72,6 +73,10 @@ class CloudSyncPreferencesRepository(
 
     suspend fun setControlPlaneBaseUrl(normalizedUrl: String) {
         dataStore.edit { prefs -> prefs[Keys.CONTROL_PLANE_URL] = normalizedUrl.trim() }
+    }
+
+    suspend fun setPayloadEncryptionEnabled(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[Keys.PAYLOAD_ENCRYPTION_ENABLED] = enabled }
     }
 
     suspend fun setIndiaTaxProfile(profile: IndiaTaxProfile) {
@@ -169,7 +174,8 @@ class CloudSyncPreferencesRepository(
             dailySyncCallsUsed = dailyUsed,
             dailySyncCallsLimit = dailySyncCallLimit,
             lastVerificationSummary = this[Keys.LAST_VERIFICATION_SUMMARY] ?: "Not verified yet",
-            lastServerRegion = this[Keys.LAST_SERVER_REGION] ?: CloudSyncPreferences.DEFAULT_GCP_REGION
+            lastServerRegion = this[Keys.LAST_SERVER_REGION] ?: CloudSyncPreferences.DEFAULT_GCP_REGION,
+            payloadEncryptionEnabled = this[Keys.PAYLOAD_ENCRYPTION_ENABLED] ?: true
         )
     }
 

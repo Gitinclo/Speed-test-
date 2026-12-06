@@ -1,6 +1,7 @@
 package com.example.domain.cloud
 
 import com.example.domain.model.SpeedTestRecord
+import com.example.domain.security.EncryptedPayloadEnvelope
 import com.example.domain.security.PiiRedactor
 import kotlinx.serialization.Serializable
 import kotlin.math.max
@@ -183,7 +184,8 @@ data class CloudSyncPreferences(
     val dailySyncCallsUsed: Int = 0,
     val dailySyncCallsLimit: Int = DEFAULT_DAILY_SYNC_LIMIT,
     val lastVerificationSummary: String = "Not verified yet",
-    val lastServerRegion: String = DEFAULT_GCP_REGION
+    val lastServerRegion: String = DEFAULT_GCP_REGION,
+    val payloadEncryptionEnabled: Boolean = true
 ) {
     val totalControlPlaneBytes: Long
         get() = controlPlaneBytesSent + controlPlaneBytesReceived
@@ -250,7 +252,8 @@ data class TelemetrySyncBatchRequest(
     val deviceKeyId: String,
     val clientTimestampMillis: Long,
     val idempotencyNonce: String,
-    val records: List<RedactedSyncRecord>
+    val records: List<RedactedSyncRecord> = emptyList(),
+    val encryptedEnvelope: EncryptedPayloadEnvelope? = null
 )
 
 @Serializable
@@ -259,13 +262,16 @@ data class TelemetrySyncBatchResponse(
     val deduplicatedCount: Int = 0,
     val serverWatermarkMillis: Long = 0L,
     val region: String = CloudSyncPreferences.DEFAULT_GCP_REGION,
-    val remainingWindowQuota: Int = CloudSyncPreferences.DEFAULT_DAILY_SYNC_LIMIT
+    val remainingWindowQuota: Int = CloudSyncPreferences.DEFAULT_DAILY_SYNC_LIMIT,
+    val payloadEncrypted: Boolean = false
 )
 
 @Serializable
 data class TelemetrySyncFetchResponse(
     val region: String = CloudSyncPreferences.DEFAULT_GCP_REGION,
-    val records: List<RedactedSyncRecord> = emptyList()
+    val records: List<RedactedSyncRecord> = emptyList(),
+    val encryptedEnvelope: EncryptedPayloadEnvelope? = null,
+    val payloadEncrypted: Boolean = false
 )
 
 @Serializable

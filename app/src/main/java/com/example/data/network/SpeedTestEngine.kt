@@ -788,6 +788,7 @@ class SpeedTestEngine(
             val endpointGuard = SafePublicEndpointInterceptor()
             return OkHttpClient.Builder()
                 .dispatcher(dispatcher)
+                .connectionSpecs(com.example.domain.security.HybridTlsTransportPolicy.connectionSpecs())
                 .dns(SafePublicEndpointDns())
                 .followSslRedirects(false)
                 .addInterceptor(endpointGuard)

@@ -24,7 +24,10 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +44,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -94,10 +98,13 @@ fun CloudControlPlanePanel(
     onSelectTaxProfile: (IndiaTaxProfile) -> Unit,
     onSetIntraStateGst: (Boolean) -> Unit,
     onSetEstimatedMonthlyGb: (Int) -> Unit,
+    onSetPayloadEncryptionEnabled: (Boolean) -> Unit = {},
+    onRotateDeviceKey: () -> Unit = {},
     initiallyExpanded: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(initiallyExpanded) }
+    var showRotateConfirmDialog by remember { mutableStateOf(false) }
     var urlDraft by remember(state.preferences.controlPlaneBaseUrl) {
         mutableStateOf(state.preferences.controlPlaneBaseUrl)
     }
@@ -338,6 +345,117 @@ fun CloudControlPlanePanel(
                                 text = stringResource(R.string.cloud_action_verify_billing),
                                 color = SignalEmerald,
                                 style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+
+                // Hardware Key Vault & AES-256-GCM Payload Encryption Section
+                val vaultMeta = state.keyVaultMetadata
+                val vaultBadgeColor = if (vaultMeta.protectionTier.isHardwareBacked) SignalEmerald else AmberPulse
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianBg)
+                        .border(1.dp, vaultBadgeColor.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                        .testTag("cloud_key_vault_card")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = vaultBadgeColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.cloud_vault_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = vaultBadgeColor
+                            )
+                        }
+                        Text(
+                            text = "${vaultMeta.protectionTier.label} • E${vaultMeta.keyEpoch}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = vaultBadgeColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(vaultBadgeColor.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .testTag("cloud_vault_tier_badge")
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = stringResource(R.string.cloud_payload_encrypt_label),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.cloud_payload_encrypt_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted
+                            )
+                        }
+                        Switch(
+                            checked = state.preferences.payloadEncryptionEnabled,
+                            onCheckedChange = onSetPayloadEncryptionEnabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = CyanDeep,
+                                checkedTrackColor = SignalEmerald,
+                                uncheckedThumbColor = SlateMuted,
+                                uncheckedTrackColor = CardSubtle
+                            ),
+                            modifier = Modifier.testTag("cloud_payload_encryption_switch")
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Key ID: ${state.deviceKeyFingerprint.ifBlank { "pending" }}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = SlateMuted,
+                            modifier = Modifier.testTag("cloud_vault_key_fingerprint")
+                        )
+                        OutlinedButton(
+                            onClick = { showRotateConfirmDialog = true },
+                            enabled = !state.isBusy,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("cloud_rotate_key_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.cloud_action_rotate_key),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ElectricCyan
                             )
                         }
                     }
@@ -592,6 +710,36 @@ fun CloudControlPlanePanel(
                 }
             }
         }
+    }
+
+    if (showRotateConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showRotateConfirmDialog = false },
+            containerColor = CardElevated,
+            titleContentColor = InkPrimary,
+            textContentColor = SlateMuted,
+            title = { Text(stringResource(R.string.cloud_rotate_dialog_title)) },
+            text = { Text(stringResource(R.string.cloud_rotate_dialog_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRotateConfirmDialog = false
+                        onRotateDeviceKey()
+                    },
+                    modifier = Modifier.testTag("cloud_rotate_confirm_button")
+                ) {
+                    Text(stringResource(R.string.cloud_rotate_confirm), color = ElectricCyan)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showRotateConfirmDialog = false },
+                    modifier = Modifier.testTag("cloud_rotate_cancel_button")
+                ) {
+                    Text(stringResource(R.string.cloud_rotate_cancel), color = SlateMuted)
+                }
+            }
+        )
     }
 }
 

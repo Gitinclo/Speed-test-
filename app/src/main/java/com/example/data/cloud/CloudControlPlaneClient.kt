@@ -11,6 +11,7 @@ import com.example.domain.model.NetworkDiagnosticError
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.security.CustomEndpointValidator
 import com.example.domain.security.EndpointValidationResult
+import com.example.domain.security.PayloadEnvelopeCipher
 import com.example.domain.security.PiiRedactor
 import com.example.domain.security.TelemetryIntegritySigner
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +78,7 @@ class CloudControlPlaneClient(
         baseUrl: String,
         records: List<SpeedTestRecord>,
         redactSensitive: Boolean,
+        encryptPayload: Boolean = true,
         nowMillis: Long = System.currentTimeMillis()
     ): CloudApiResult<TelemetrySyncBatchResponse> = withContext(Dispatchers.IO) {
         val validated = validateControlPlaneUrl(baseUrl)
@@ -89,12 +91,32 @@ class CloudControlPlaneClient(
         val path = "/v1/sync/telemetry"
         val nonce = UUID.randomUUID().toString()
         val keyId = signer.keyFingerprint()
-        val payload = TelemetrySyncBatchRequest(
-            deviceKeyId = keyId,
-            clientTimestampMillis = nowMillis,
-            idempotencyNonce = nonce,
-            records = records.map { RedactedSyncRecord.fromDomain(it, redactSensitive) }
-        )
+        val redactedRecords = records.map { RedactedSyncRecord.fromDomain(it, redactSensitive) }
+        val payload = if (encryptPayload) {
+            val plaintextRecordsJson = json.encodeToString(redactedRecords)
+            val envelope = signer.encryptTelemetryEnvelope(
+                plaintextJson = plaintextRecordsJson,
+                timestampMillis = nowMillis,
+                nonce = nonce,
+                method = "POST",
+                path = path
+            )
+            TelemetrySyncBatchRequest(
+                deviceKeyId = keyId,
+                clientTimestampMillis = nowMillis,
+                idempotencyNonce = nonce,
+                records = emptyList(),
+                encryptedEnvelope = envelope
+            )
+        } else {
+            TelemetrySyncBatchRequest(
+                deviceKeyId = keyId,
+                clientTimestampMillis = nowMillis,
+                idempotencyNonce = nonce,
+                records = redactedRecords,
+                encryptedEnvelope = null
+            )
+        }
         val bodyJson = json.encodeToString(payload)
         executeSignedPost(
             url = "$safeBase$path",
@@ -103,6 +125,11 @@ class CloudControlPlaneClient(
             keyId = keyId,
             timestampMillis = nowMillis,
             nonce = nonce,
+            extraHeaders = if (encryptPayload) {
+                mapOf(PayloadEnvelopeCipher.HEADER_PAYLOAD_ENCRYPTION to PayloadEnvelopeCipher.ENVELOPE_VERSION)
+            } else {
+                emptyMap()
+            },
             parser = { json.decodeFromString<TelemetrySyncBatchResponse>(it) }
         )
     }
@@ -157,6 +184,7 @@ class CloudControlPlaneClient(
         baseUrl: String,
         sinceMillis: Long = 0L,
         limit: Int = 50,
+        preferEncryptedResponse: Boolean = true,
         nowMillis: Long = System.currentTimeMillis()
     ): CloudApiResult<TelemetrySyncFetchResponse> = withContext(Dispatchers.IO) {
         val validated = validateControlPlaneUrl(baseUrl)
@@ -177,7 +205,7 @@ class CloudControlPlaneClient(
             canonicalPayload = canonicalRequest,
             signedAtUtcMillis = nowMillis
         )
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url("$safeBase$path?since=$safeSince&limit=$safeLimit")
             .get()
             .header("Accept", "application/json")
@@ -188,13 +216,34 @@ class CloudControlPlaneClient(
             .header(HEADER_NONCE, nonce)
             .header(HEADER_BODY_SHA256, emptyBodySha)
             .header(HEADER_SIGNATURE, signedDigest.hmacSignatureHex)
-            .build()
+        if (preferEncryptedResponse) {
+            requestBuilder.header(
+                PayloadEnvelopeCipher.HEADER_ACCEPT_ENCRYPTION,
+                PayloadEnvelopeCipher.ENVELOPE_VERSION
+            )
+        }
 
         executeJsonCall(
-            request = request,
+            request = requestBuilder.build(),
             bytesSent = 0L,
             errorDetail = "control plane rejected telemetry read",
-            parser = { json.decodeFromString<TelemetrySyncFetchResponse>(it) }
+            parser = { raw ->
+                val parsed = json.decodeFromString<TelemetrySyncFetchResponse>(raw)
+                val envelope = parsed.encryptedEnvelope
+                if (envelope != null) {
+                    val decryptedJson = signer.decryptTelemetryEnvelope(
+                        envelope = envelope,
+                        timestampMillis = nowMillis,
+                        nonce = nonce,
+                        method = "GET",
+                        path = path
+                    )
+                    val decryptedRecords = json.decodeFromString<List<RedactedSyncRecord>>(decryptedJson)
+                    parsed.copy(records = decryptedRecords, payloadEncrypted = true)
+                } else {
+                    parsed
+                }
+            }
         )
     }
 
@@ -256,6 +305,7 @@ class CloudControlPlaneClient(
         keyId: String,
         timestampMillis: Long,
         nonce: String,
+        extraHeaders: Map<String, String> = emptyMap(),
         parser: (String) -> T
     ): CloudApiResult<T> {
         val bodyBytes = bodyJson.toByteArray(Charsets.UTF_8)
@@ -265,7 +315,7 @@ class CloudControlPlaneClient(
             canonicalPayload = canonicalRequest,
             signedAtUtcMillis = timestampMillis
         )
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(url)
             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
             .header("Accept", "application/json")
@@ -276,10 +326,10 @@ class CloudControlPlaneClient(
             .header(HEADER_NONCE, nonce)
             .header(HEADER_BODY_SHA256, bodySha256)
             .header(HEADER_SIGNATURE, signedDigest.hmacSignatureHex)
-            .build()
+        extraHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
 
         return executeJsonCall(
-            request = request,
+            request = requestBuilder.build(),
             bytesSent = bodyBytes.size.toLong(),
             errorDetail = "control plane rejected request",
             parser = parser

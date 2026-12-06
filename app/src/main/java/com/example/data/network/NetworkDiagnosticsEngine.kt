@@ -9,8 +9,10 @@ import com.example.domain.diagnostics.DualStackNatResult
 import com.example.domain.diagnostics.LanWanDiagnosticResult
 import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.NatClassification
+import com.example.domain.diagnostics.PqcScanTarget
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.StackPreference
+import com.example.domain.diagnostics.TlsPqcAuditResult
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedTestRecord
@@ -50,8 +52,21 @@ import kotlin.math.abs
 class NetworkDiagnosticsEngine(
     private val connectivityMonitor: ConnectivityMonitor,
     private val latencyTracker: LatencyTracker,
-    private val speedTestEngine: SpeedTestEngine
+    private val speedTestEngine: SpeedTestEngine,
+    private val tlsPqcInspector: TlsPqcReadinessInspector = TlsPqcReadinessInspector()
 ) {
+
+    suspend fun inspectTlsPqcReadiness(
+        target: PqcScanTarget,
+        settings: UserSettings,
+        controlPlaneBaseUrl: String,
+        payloadEnvelopeEncryptionActive: Boolean
+    ): TlsPqcAuditResult = tlsPqcInspector.inspectTarget(
+        target = target,
+        settings = settings,
+        controlPlaneBaseUrl = controlPlaneBaseUrl,
+        payloadEnvelopeEncryptionActive = payloadEnvelopeEncryptionActive
+    )
 
     suspend fun runLanWanDiagnostic(
         settings: UserSettings,
@@ -189,125 +204,6 @@ class NetworkDiagnosticsEngine(
             fastestRegion = fastest?.region,
             fastestRttMs = fastest?.rttMs,
             measuredAtMillis = System.currentTimeMillis()
-        )
-    }
-
-    /**
-     * Runs a bounded, real-network multi-connection concurrency sweep (`1` to `32` parallel
-     * HTTPS streams) against the validated public edge ping endpoint, measuring aggregate
-     * req/s, P50/P95/P99 latency, HTTP socket reuse ratio, and client JVM heap delta.
-     */
-    suspend fun runConcurrencyBenchmark(
-        settings: UserSettings,
-        preset: ConcurrencySweepPreset = ConcurrencySweepPreset.QUICK_SWEEP,
-        onTierCompleted: (List<ConcurrencyTierMetric>) -> Unit = {}
-    ): ConcurrencyBenchmarkResult = withContext(Dispatchers.IO) {
-        val endpoints = BackendEndpoints.resolve(settings)
-        val targetUrl = endpoints.pingUrl
-        val targetHost = SpeedMath.extractHost(targetUrl).ifBlank { "speed.cloudflare.com" }
-
-        val maxStreams = (preset.tiers.maxOrNull() ?: 16).coerceIn(1, 32)
-        val newConnectionsOpened = AtomicInteger(0)
-        val totalConnectionsAcquired = AtomicInteger(0)
-
-        val dispatcher = Dispatcher().apply {
-            maxRequests = maxStreams * 2
-            maxRequestsPerHost = maxStreams
-        }
-        val pool = ConnectionPool(maxStreams, 20, TimeUnit.SECONDS)
-        val client = OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .connectionPool(pool)
-            .dns(SafePublicEndpointDns())
-            .addInterceptor(SafePublicEndpointInterceptor())
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(8, TimeUnit.SECONDS)
-            .eventListener(object : EventListener() {
-                override fun connectStart(
-                    call: Call,
-                    inetSocketAddress: InetSocketAddress,
-                    proxy: Proxy
-                ) {
-                    newConnectionsOpened.incrementAndGet()
-                }
-
-                override fun connectionAcquired(call: Call, connection: Connection) {
-                    totalConnectionsAcquired.incrementAndGet()
-                }
-            })
-            .build()
-
-        val completedTiers = mutableListOf<ConcurrencyTierMetric>()
-        try {
-            val runtime = Runtime.getRuntime()
-            for (tierConcurrency in preset.tiers) {
-                val safeConcurrency = tierConcurrency.coerceIn(1, 32)
-                newConnectionsOpened.set(0)
-                totalConnectionsAcquired.set(0)
-
-                val heapBeforeBytes = runtime.totalMemory() - runtime.freeMemory()
-                val tierLatencies = Collections.synchronizedList(mutableListOf<Double>())
-                val failedCount = AtomicInteger(0)
-                val tierStartNs = System.nanoTime()
-
-                coroutineScope {
-                    (0 until safeConcurrency).map { streamIdx ->
-                        async(Dispatchers.IO) {
-                            repeat(preset.requestsPerStream) { reqIdx ->
-                                val reqStartNs = System.nanoTime()
-                                val cacheBuster = "c=${safeConcurrency}_${streamIdx}_${reqIdx}_${reqStartNs}"
-                                val sep = if (targetUrl.contains("?")) "&" else "?"
-                                val request = Request.Builder()
-                                    .url("$targetUrl$sep$cacheBuster")
-                                    .get()
-                                    .header("Cache-Control", "no-store, no-cache")
-                                    .header("Accept-Encoding", "identity")
-                                    .build()
-                                val ok = runCatching {
-                                    client.newCall(request).execute().use { response ->
-                                        response.body?.close()
-                                        response.isSuccessful || response.code in 200..399
-                                    }
-                                }.getOrDefault(false)
-                                val elapsedMs = (System.nanoTime() - reqStartNs) / 1_000_000.0
-                                if (ok) {
-                                    tierLatencies.add(elapsedMs)
-                                } else {
-                                    failedCount.incrementAndGet()
-                                }
-                            }
-                        }
-                    }.awaitAll()
-                }
-
-                val tierElapsedMs = (System.nanoTime() - tierStartNs) / 1_000_000.0
-                val heapAfterBytes = runtime.totalMemory() - runtime.freeMemory()
-                val heapDeltaKb = ((heapAfterBytes - heapBeforeBytes) / 1024L).coerceAtLeast(0L)
-
-                val metric = ConcurrencyBenchmarkAnalyzer.buildTierMetric(
-                    concurrencyLevel = safeConcurrency,
-                    latenciesMs = tierLatencies.toList(),
-                    failedRequests = failedCount.get(),
-                    elapsedMs = tierElapsedMs,
-                    totalConnectionsAcquired = totalConnectionsAcquired.get(),
-                    newConnectionsOpened = newConnectionsOpened.get(),
-                    heapDeltaKb = heapDeltaKb
-                )
-                completedTiers += metric
-                onTierCompleted(completedTiers.toList())
-            }
-        } finally {
-            pool.evictAll()
-            dispatcher.executorService.shutdown()
-        }
-
-        ConcurrencyBenchmarkAnalyzer.summarize(
-            targetHost = targetHost,
-            preset = preset,
-            tiers = completedTiers.toList()
         )
     }
 

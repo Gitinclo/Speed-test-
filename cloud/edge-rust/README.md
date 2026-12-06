@@ -18,3 +18,11 @@ cargo run --release
 ```
 
 Endpoints exposed: `GET /ping`, `GET /download?bytes=4194304`, `POST /upload`, `GET /metrics`.
+
+## TLS 1.3 & Hybrid Post-Quantum Termination (`X25519MLKEM768`)
+
+Because `pulsenet-edge-rust` handles high-throughput loopback/local HTTP payloads with zero heap allocations, terminate public HTTPS in front of it with a hybrid post-quantum TLS 1.3 proxy (or `rustls` + `aws-lc-rs` with `X25519MLKEM768` enabled):
+
+- **Recommended Edge Proxy:** Envoy / Caddy / Cloudflare Tunnel or NGINX compiled against OpenSSL 3.5+ / BoringSSL configured with `ssl_protocols TLSv1.3;` and `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`.
+- **Android Compatibility:** PulseNet Android's `HybridTlsTransportPolicy` prioritizes `TLS_AES_256_GCM_SHA384` and `TLS_CHACHA20_POLY1305_SHA256` over TLS 1.3 with automatic safe fallback to modern ECDHE TLS 1.2 suites.
+- **Verification:** Point PulseNet's Diagnostics **Module 6: TLS 1.3 & Post-Quantum Scanner** at your edge HTTPS URL to verify protocol version, 128-bit post-Grover cipher strength, and certificate health.

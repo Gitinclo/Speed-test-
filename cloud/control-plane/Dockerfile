@@ -16,7 +16,8 @@ COPY --chown=pulsenet:pulsenet lib ./lib
 ENV NODE_ENV=production \
     PORT=8080 \
     GCP_REGION=asia-south1 \
-    PULSENET_REQUIRE_REGISTERED_KEYS=true
+    PULSENET_REQUIRE_REGISTERED_KEYS=true \
+    PULSENET_REQUIRE_PAYLOAD_ENCRYPTION=false
 
 USER pulsenet
 EXPOSE 8080

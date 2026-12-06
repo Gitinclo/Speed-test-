@@ -313,4 +313,21 @@
     <string name="diag_concurrency_title">Multi-Connection Concurrency Sweep</string>
     <string name="diag_concurrency_idle">Runs bounded 1–32 parallel HTTPS streams against your validated edge endpoint to measure req/s, P50/P99 latency, HTTP socket reuse, and heap delta.</string>
     <string name="action_run_sweep">Run Sweep</string>
+
+    <!-- Post-Quantum TLS Scanner & Hardware Key Vault -->
+    <string name="diag_pqc_title">TLS 1.3 &amp; Post-Quantum Scanner</string>
+    <string name="diag_pqc_subtitle">Harvest-Now-Decrypt-Later &amp; ML-KEM-768 audit</string>
+    <string name="diag_pqc_icon_cd">Post-quantum security shield</string>
+    <string name="diag_pqc_idle">Inspects a live HTTPS handshake, X.509 certificate, 256-bit post-Grover cipher strength, and hybrid X25519MLKEM768 key exchange on your selected endpoint.</string>
+    <string name="diag_pqc_recommendations_title">HNDL Hardening Checklist (%1$d)</string>
+    <string name="action_scan_pqc">Scan TLS</string>
+    <string name="action_retry_scan">Retry Scan</string>
+    <string name="cloud_vault_title">HARDWARE KEY VAULT &amp; AEAD SYNC</string>
+    <string name="cloud_payload_encrypt_label">AES-256-GCM Payload Encryption</string>
+    <string name="cloud_payload_encrypt_desc">Encrypts synced telemetry batches with HKDF-SHA256 subkeys (128-bit post-quantum security) in hybrid mode.</string>
+    <string name="cloud_action_rotate_key">Rotate Device Key</string>
+    <string name="cloud_rotate_dialog_title">Rotate Hardware Device Key?</string>
+    <string name="cloud_rotate_dialog_body">Generates a fresh 256-bit secret wrapped by Android Keystore and increments the key epoch. If your control plane enforces strict key registration, re-register the new Key ID.</string>
+    <string name="cloud_rotate_confirm">Rotate Key</string>
+    <string name="cloud_rotate_cancel">Cancel</string>
 </resources>

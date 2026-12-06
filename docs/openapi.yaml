@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: PulseNet Cloud Control Plane API
-  version: 1.1.0
+  version: 1.2.0
   description: >
     Zero-dependency Google Cloud Run (asia-south1) control plane for PulseNet Android.
     Handles device key provisioning, PII-redacted multi-device telemetry sync,
@@ -133,6 +133,25 @@ components:
           maximum: 100000
         isBackground:
           type: boolean
+    EncryptedPayloadEnvelope:
+      type: object
+      required: [version, ivBase64, ciphertextBase64, authTagBase64]
+      description: >
+        Application-layer AES-256-GCM authenticated encryption envelope using an
+        HKDF-SHA256 subkey derived from the registered 256-bit per-device secret
+        with AAD bound to `v1|keyId|timestamp|nonce|METHOD|path`.
+      properties:
+        version:
+          type: string
+          const: aes-256-gcm-hkdf-v1
+        ivBase64:
+          type: string
+          description: Base64-encoded 12-byte (96-bit) CSPRNG nonce.
+        ciphertextBase64:
+          type: string
+        authTagBase64:
+          type: string
+          description: Base64-encoded 16-byte (128-bit) GCM authentication tag.
     BillingVerifyResponse:
       type: object
       required: [verified, authoritativeTier, authoritativeStatus, serverEventId, serverTimestampMillis, serverSignatureHex, region, message]
@@ -178,8 +197,39 @@ paths:
                   storageBackend: { type: string, enum: [firestore-rest, in-memory] }
                   rtdnAuthMode: { type: string, enum: [google-oidc-jwt, static-bearer, unconfigured] }
                   strictKeyRegistration: { type: boolean }
+                  payloadEncryptionMode: { type: string, enum: [hybrid-with-fallback, strict-required] }
                   activeConnections: { type: integer }
                   speedTestEdgeRouting: { type: string }
+  /v1/security/crypto-posture:
+    get:
+      summary: Advertises TLS 1.3, hybrid post-quantum key exchange groups, and AES-256-GCM envelope policy
+      responses:
+        "200":
+          description: Cryptographic posture metadata returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  region: { type: string }
+                  negotiatedTlsPolicy: { type: string }
+                  tlsMinVersion: { type: string }
+                  preferredKeyExchangeGroups:
+                    type: array
+                    items: { type: string }
+                  runtimeOpenSslVersion: { type: string }
+                  runtimeNodeVersion: { type: string }
+                  runtimeOpenSslMlKemAvailable: { type: boolean }
+                  edgeGoogleFrontendPqcSupported: { type: boolean }
+                  strictKeyRegistration: { type: boolean }
+                  payloadEncryption:
+                    type: object
+                    properties:
+                      algorithm: { type: string }
+                      cipher: { type: string }
+                      kdf: { type: string }
+                      postGroverSecurityBits: { type: integer }
+                      mode: { type: string, enum: [hybrid-with-fallback, strict-required] }
   /v1/runtime/footprint:
     get:
       summary: Non-PII runtime memory, HTTP socket tuning, and slab rate-limiter footprint
@@ -291,9 +341,13 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: X-PulseNet-Accept-Encryption
+          in: header
+          required: false
+          schema: { type: string, enum: [aes-256-gcm-hkdf-v1] }
       responses:
         "200":
-          description: Synced records returned
+          description: Synced records returned (plaintext or AES-256-GCM encrypted envelope)
           content:
             application/json:
               schema:
@@ -301,9 +355,12 @@ paths:
                 properties:
                   region: { type: string }
                   remainingWindowQuota: { type: integer }
+                  payloadEncrypted: { type: boolean }
                   records:
                     type: array
                     items: { $ref: '#/components/schemas/TelemetryRecord' }
+                  encryptedEnvelope:
+                    $ref: '#/components/schemas/EncryptedPayloadEnvelope'
         "401":
           description: Missing, expired, unregistered, or invalid HMAC signature
         "409":
@@ -311,7 +368,7 @@ paths:
         "429":
           description: Per-device rate limit exceeded
     post:
-      summary: Upload a batch of up to 50 redacted speed-test records
+      summary: Upload a batch of up to 50 redacted speed-test records (hybrid plaintext or AES-256-GCM envelope)
       security:
         - DeviceHmacHeaders: []
       parameters:
@@ -320,24 +377,29 @@ paths:
         - $ref: '#/components/parameters/NonceHeader'
         - $ref: '#/components/parameters/BodyShaHeader'
         - $ref: '#/components/parameters/SignatureHeader'
+        - name: X-PulseNet-Payload-Encryption
+          in: header
+          required: false
+          schema: { type: string, enum: [aes-256-gcm-hkdf-v1] }
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [records]
               properties:
                 deviceKeyId: { type: string }
                 records:
                   type: array
                   maxItems: 50
                   items: { $ref: '#/components/schemas/TelemetryRecord' }
+                encryptedEnvelope:
+                  $ref: '#/components/schemas/EncryptedPayloadEnvelope'
       responses:
         "200":
           description: Batch ingested and deduplicated
         "400":
-          description: Invalid payload, >50 records, or record exceeds 2048-byte complexity cap
+          description: Invalid payload, failed GCM decryption, >50 records, or record exceeds 2048-byte complexity cap
         "401":
           description: Unauthorized or unregistered key
         "409":

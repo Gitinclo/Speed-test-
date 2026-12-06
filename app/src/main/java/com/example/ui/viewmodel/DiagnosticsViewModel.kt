@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.cloud.CloudSyncPreferencesRepository
 import com.example.data.local.HistoryRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.network.NetworkDiagnosticsEngine
@@ -13,10 +14,12 @@ import com.example.domain.diagnostics.DiagnosticModuleState
 import com.example.domain.diagnostics.DualStackNatResult
 import com.example.domain.diagnostics.LanWanDiagnosticResult
 import com.example.domain.diagnostics.MultiRegionPathResult
+import com.example.domain.diagnostics.PqcScanTarget
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.SocketEfficiencyCalculator
 import com.example.domain.diagnostics.SocketLabConfig
 import com.example.domain.diagnostics.SocketLabReport
+import com.example.domain.diagnostics.TlsPqcAuditResult
 import com.example.domain.model.NetworkDiagnosticError
 import com.example.domain.model.SpeedTestRecord
 import kotlinx.coroutines.CancellationException
@@ -38,19 +41,23 @@ data class DiagnosticsUiState(
     val socketLabReport: SocketLabReport = SocketEfficiencyCalculator.evaluate(SocketLabConfig()),
     val selectedConcurrencyPreset: ConcurrencySweepPreset = ConcurrencySweepPreset.QUICK_SWEEP,
     val concurrencyBenchmark: DiagnosticModuleState<ConcurrencyBenchmarkResult> = DiagnosticModuleState.Idle,
-    val partialConcurrencyTiers: List<ConcurrencyTierMetric> = emptyList()
+    val partialConcurrencyTiers: List<ConcurrencyTierMetric> = emptyList(),
+    val selectedPqcTarget: PqcScanTarget = PqcScanTarget.CLOUDFLARE_EDGE,
+    val tlsPqcAudit: DiagnosticModuleState<TlsPqcAuditResult> = DiagnosticModuleState.Idle
 ) {
     val isAnyRunning: Boolean
         get() = lanWan is DiagnosticModuleState.Running ||
             dualStackNat is DiagnosticModuleState.Running ||
             multiRegion is DiagnosticModuleState.Running ||
-            concurrencyBenchmark is DiagnosticModuleState.Running
+            concurrencyBenchmark is DiagnosticModuleState.Running ||
+            tlsPqcAudit is DiagnosticModuleState.Running
 }
 
 class DiagnosticsViewModel(
     private val diagnosticsEngine: NetworkDiagnosticsEngine,
     private val settingsRepository: SettingsRepository,
-    private val historyRepository: HistoryRepository
+    private val historyRepository: HistoryRepository,
+    private val cloudSyncPreferencesRepository: CloudSyncPreferencesRepository? = null
 ) : ViewModel() {
 
     private val latestRecords: StateFlow<List<SpeedTestRecord>> =
@@ -67,6 +74,7 @@ class DiagnosticsViewModel(
     private var dualStackJob: Job? = null
     private var multiRegionJob: Job? = null
     private var concurrencyJob: Job? = null
+    private var tlsPqcJob: Job? = null
     private var runAllJob: Job? = null
 
     fun updateSocketLabTargetConnections(targetConnections: Long) {
@@ -97,6 +105,17 @@ class DiagnosticsViewModel(
         concurrencyJob?.cancel()
         concurrencyJob = viewModelScope.launch {
             executeConcurrencyBenchmark()
+        }
+    }
+
+    fun selectPqcScanTarget(target: PqcScanTarget) {
+        _uiState.update { it.copy(selectedPqcTarget = target) }
+    }
+
+    fun runTlsPqcAudit() {
+        tlsPqcJob?.cancel()
+        tlsPqcJob = viewModelScope.launch {
+            executeTlsPqcAudit()
         }
     }
 
@@ -136,12 +155,14 @@ class DiagnosticsViewModel(
         dualStackJob?.cancel()
         multiRegionJob?.cancel()
         concurrencyJob?.cancel()
+        tlsPqcJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 lanWan = if (state.lanWan is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.lanWan,
                 dualStackNat = if (state.dualStackNat is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.dualStackNat,
                 multiRegion = if (state.multiRegion is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.multiRegion,
-                concurrencyBenchmark = if (state.concurrencyBenchmark is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.concurrencyBenchmark
+                concurrencyBenchmark = if (state.concurrencyBenchmark is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.concurrencyBenchmark,
+                tlsPqcAudit = if (state.tlsPqcAudit is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.tlsPqcAudit
             )
         }
     }
@@ -245,36 +266,32 @@ class DiagnosticsViewModel(
         }
     }
 
-    private suspend fun executeConcurrencyBenchmark() {
-        val preset = _uiState.value.selectedConcurrencyPreset
+    private suspend fun executeTlsPqcAudit() {
+        val target = _uiState.value.selectedPqcTarget
         _uiState.update {
             it.copy(
-                concurrencyBenchmark = DiagnosticModuleState.Running(
-                    "Running ${preset.label} concurrency sweep…"
-                ),
-                partialConcurrencyTiers = emptyList()
+                tlsPqcAudit = DiagnosticModuleState.Running(
+                    "Inspecting TLS 1.3 handshake & PQC key exchange on ${target.label}…"
+                )
             )
         }
         try {
             val settings = settingsRepository.getCurrentSettings()
-            val result = diagnosticsEngine.runConcurrencyBenchmark(
+            val cloudPrefs = cloudSyncPreferencesRepository?.getPreferences()
+            val result = diagnosticsEngine.inspectTlsPqcReadiness(
+                target = target,
                 settings = settings,
-                preset = preset
-            ) { partial ->
-                _uiState.update { it.copy(partialConcurrencyTiers = partial) }
-            }
-            _uiState.update {
-                it.copy(
-                    concurrencyBenchmark = DiagnosticModuleState.Ready(result),
-                    partialConcurrencyTiers = result.tiers
-                )
-            }
+                controlPlaneBaseUrl = cloudPrefs?.controlPlaneBaseUrl.orEmpty(),
+                payloadEnvelopeEncryptionActive = cloudPrefs?.payloadEncryptionEnabled ?: true
+            )
+            _uiState.update { it.copy(tlsPqcAudit = DiagnosticModuleState.Ready(result)) }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            val typed = NetworkDiagnosticError.fromThrowable(e, phase = "concurrency benchmark")
+            val message = e.message?.takeIf { it.isNotBlank() }
+                ?: NetworkDiagnosticError.fromThrowable(e, phase = "TLS & PQC audit").userMessage
             _uiState.update {
-                it.copy(concurrencyBenchmark = DiagnosticModuleState.Error(typed.userMessage))
+                it.copy(tlsPqcAudit = DiagnosticModuleState.Error(message))
             }
         }
     }
@@ -283,14 +300,16 @@ class DiagnosticsViewModel(
         fun factory(
             diagnosticsEngine: NetworkDiagnosticsEngine,
             settingsRepository: SettingsRepository,
-            historyRepository: HistoryRepository
+            historyRepository: HistoryRepository,
+            cloudSyncPreferencesRepository: CloudSyncPreferencesRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return DiagnosticsViewModel(
                     diagnosticsEngine = diagnosticsEngine,
                     settingsRepository = settingsRepository,
-                    historyRepository = historyRepository
+                    historyRepository = historyRepository,
+                    cloudSyncPreferencesRepository = cloudSyncPreferencesRepository
                 ) as T
             }
         }
