@@ -40,8 +40,18 @@ class NetworkMonitorWorker(
             val settings = container.settingsRepository.getCurrentSettings()
             val endpoints = BackendEndpoints.resolve(settings)
 
-            // Only perform lightweight zero-byte reachability probe when connected & not conflicting with active manual test
-            val pingMs = if (env.isConnected && !container.isForegroundTestRunning.get()) {
+            val powerSnapshot = container.devicePowerRuntimeInspector.captureSnapshot(
+                requireBatteryNotLow = settings.requireBatteryNotLow,
+                requireCharging = false
+            )
+
+            // Only perform lightweight zero-byte reachability probe when connected, not conflicting
+            // with active manual test, and cleared by adaptive battery / Data Saver guardrails.
+            val pingMs = if (
+                env.isConnected &&
+                !container.isForegroundTestRunning.get() &&
+                powerSnapshot.decision.allowed
+            ) {
                 when (val probe = container.latencyTracker.probeOnce(endpoints.pingUrl)) {
                     is com.example.data.network.PingProbeResult.Success -> probe.rttMs
                     is com.example.data.network.PingProbeResult.Failed -> null
@@ -50,7 +60,12 @@ class NetworkMonitorWorker(
                 null
             }
 
-            val (status, notes) = evaluateHealth(env, linkMetrics, pingMs)
+            val (status, baseNotes) = evaluateHealth(env, linkMetrics, pingMs)
+            val notes = if (!powerSnapshot.decision.allowed) {
+                "$baseNotes • ${powerSnapshot.decision.reason}"
+            } else {
+                baseNotes
+            }
             val now = System.currentTimeMillis()
 
             val logEntry = NetworkHealthLog(

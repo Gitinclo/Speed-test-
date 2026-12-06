@@ -52,6 +52,9 @@ class AppContainer(context: Context) {
         PlayBillingClientManager(appContext, subscriptionRepository)
     }
     val connectivityMonitor: ConnectivityMonitor by lazy { ConnectivityMonitor(appContext) }
+    val devicePowerRuntimeInspector: com.example.data.network.DevicePowerRuntimeInspector by lazy {
+        com.example.data.network.DevicePowerRuntimeInspector(appContext)
+    }
     val okHttpClient: OkHttpClient by lazy { SpeedTestEngine.defaultOkHttpClient() }
     val cloudSyncPreferencesRepository: CloudSyncPreferencesRepository by lazy {
         CloudSyncPreferencesRepository(appContext.pulseNetCloudSyncDataStore)
@@ -70,7 +73,8 @@ class AppContainer(context: Context) {
         NetworkDiagnosticsEngine(
             connectivityMonitor = connectivityMonitor,
             latencyTracker = latencyTracker,
-            speedTestEngine = speedTestEngine
+            speedTestEngine = speedTestEngine,
+            powerRuntimeInspector = devicePowerRuntimeInspector
         )
     }
     val isForegroundTestRunning = AtomicBoolean(false)

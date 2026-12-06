@@ -15,6 +15,8 @@ import com.example.domain.diagnostics.DualStackNatResult
 import com.example.domain.diagnostics.LanWanDiagnosticResult
 import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.PqcScanTarget
+import com.example.domain.diagnostics.ProtocolSuiteAuditResult
+import com.example.domain.diagnostics.ProtocolSuiteTarget
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.SocketEfficiencyCalculator
 import com.example.domain.diagnostics.SocketLabConfig
@@ -43,14 +45,17 @@ data class DiagnosticsUiState(
     val concurrencyBenchmark: DiagnosticModuleState<ConcurrencyBenchmarkResult> = DiagnosticModuleState.Idle,
     val partialConcurrencyTiers: List<ConcurrencyTierMetric> = emptyList(),
     val selectedPqcTarget: PqcScanTarget = PqcScanTarget.CLOUDFLARE_EDGE,
-    val tlsPqcAudit: DiagnosticModuleState<TlsPqcAuditResult> = DiagnosticModuleState.Idle
+    val tlsPqcAudit: DiagnosticModuleState<TlsPqcAuditResult> = DiagnosticModuleState.Idle,
+    val selectedProtocolTarget: ProtocolSuiteTarget = ProtocolSuiteTarget.CLOUDFLARE_EDGE,
+    val protocolSuiteAudit: DiagnosticModuleState<ProtocolSuiteAuditResult> = DiagnosticModuleState.Idle
 ) {
     val isAnyRunning: Boolean
         get() = lanWan is DiagnosticModuleState.Running ||
             dualStackNat is DiagnosticModuleState.Running ||
             multiRegion is DiagnosticModuleState.Running ||
             concurrencyBenchmark is DiagnosticModuleState.Running ||
-            tlsPqcAudit is DiagnosticModuleState.Running
+            tlsPqcAudit is DiagnosticModuleState.Running ||
+            protocolSuiteAudit is DiagnosticModuleState.Running
 }
 
 class DiagnosticsViewModel(
@@ -75,6 +80,7 @@ class DiagnosticsViewModel(
     private var multiRegionJob: Job? = null
     private var concurrencyJob: Job? = null
     private var tlsPqcJob: Job? = null
+    private var protocolSuiteJob: Job? = null
     private var runAllJob: Job? = null
 
     fun updateSocketLabTargetConnections(targetConnections: Long) {
@@ -119,12 +125,24 @@ class DiagnosticsViewModel(
         }
     }
 
+    fun selectProtocolSuiteTarget(target: ProtocolSuiteTarget) {
+        _uiState.update { it.copy(selectedProtocolTarget = target) }
+    }
+
+    fun runProtocolBurstPrivacyAudit() {
+        protocolSuiteJob?.cancel()
+        protocolSuiteJob = viewModelScope.launch {
+            executeProtocolBurstPrivacyAudit()
+        }
+    }
+
     fun runAllDiagnostics() {
         cancelAll()
         runAllJob = viewModelScope.launch {
             executeLanWan()
             executeDualStack()
             executeMultiRegion()
+            executeProtocolBurstPrivacyAudit()
         }
     }
 
@@ -156,13 +174,15 @@ class DiagnosticsViewModel(
         multiRegionJob?.cancel()
         concurrencyJob?.cancel()
         tlsPqcJob?.cancel()
+        protocolSuiteJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 lanWan = if (state.lanWan is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.lanWan,
                 dualStackNat = if (state.dualStackNat is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.dualStackNat,
                 multiRegion = if (state.multiRegion is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.multiRegion,
                 concurrencyBenchmark = if (state.concurrencyBenchmark is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.concurrencyBenchmark,
-                tlsPqcAudit = if (state.tlsPqcAudit is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.tlsPqcAudit
+                tlsPqcAudit = if (state.tlsPqcAudit is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.tlsPqcAudit,
+                protocolSuiteAudit = if (state.protocolSuiteAudit is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.protocolSuiteAudit
             )
         }
     }
@@ -292,6 +312,41 @@ class DiagnosticsViewModel(
                 ?: NetworkDiagnosticError.fromThrowable(e, phase = "TLS & PQC audit").userMessage
             _uiState.update {
                 it.copy(tlsPqcAudit = DiagnosticModuleState.Error(message))
+            }
+        }
+    }
+
+    private suspend fun executeProtocolBurstPrivacyAudit() {
+        val target = _uiState.value.selectedProtocolTarget
+        _uiState.update {
+            it.copy(
+                protocolSuiteAudit = DiagnosticModuleState.Running(
+                    "Probing DNS, HTTP/3 & burst stability on ${target.label}…"
+                )
+            )
+        }
+        try {
+            val settings = settingsRepository.getCurrentSettings()
+            val cloudPrefs = cloudSyncPreferencesRepository?.getPreferences()
+            val result = diagnosticsEngine.runProtocolBurstPrivacyAudit(
+                target = target,
+                settings = settings,
+                controlPlaneBaseUrl = cloudPrefs?.controlPlaneBaseUrl.orEmpty()
+            ) { progress ->
+                _uiState.update {
+                    it.copy(protocolSuiteAudit = DiagnosticModuleState.Running(progress))
+                }
+            }
+            _uiState.update {
+                it.copy(protocolSuiteAudit = DiagnosticModuleState.Ready(result))
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val message = e.message?.takeIf { it.isNotBlank() }
+                ?: NetworkDiagnosticError.fromThrowable(e, phase = "protocol & burst audit").userMessage
+            _uiState.update {
+                it.copy(protocolSuiteAudit = DiagnosticModuleState.Error(message))
             }
         }
     }

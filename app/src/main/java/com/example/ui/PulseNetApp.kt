@@ -339,7 +339,9 @@ fun PulseNetApp(
                             onSelectConcurrencyPreset = diagnosticsViewModel::selectConcurrencyPreset,
                             onRunConcurrencyBenchmark = diagnosticsViewModel::runConcurrencyBenchmark,
                             onSelectPqcTarget = diagnosticsViewModel::selectPqcScanTarget,
-                            onRunTlsPqcAudit = diagnosticsViewModel::runTlsPqcAudit
+                            onRunTlsPqcAudit = diagnosticsViewModel::runTlsPqcAudit,
+                            onSelectProtocolTarget = diagnosticsViewModel::selectProtocolSuiteTarget,
+                            onRunProtocolSuiteAudit = diagnosticsViewModel::runProtocolBurstPrivacyAudit
                         )
                     }
 

@@ -21,6 +21,13 @@ import {
   sha256Hex,
   verifySignedDeviceRequest
 } from "./lib/security.mjs";
+import {
+  BoundedResponseCache,
+  buildEdgeDiagnosticsProfile,
+  clientAcceptsGzip,
+  computeEtag,
+  etagMatches
+} from "./lib/responseCache.mjs";
 import { ALLOWED_SUBSCRIPTION_IDS, ControlPlaneStore } from "./lib/store.mjs";
 
 const MAX_BATCH_RECORDS = 50;
@@ -170,6 +177,13 @@ export function createControlPlaneServer(options = {}) {
       windowMs: windowSeconds * 1000
     });
 
+  const responseCache =
+    options.responseCache ??
+    new BoundedResponseCache({
+      maxEntries: Number(options.cacheMaxEntries ?? process.env.PULSENET_CACHE_MAX_ENTRIES ?? 64),
+      maxBytes: Number(options.cacheMaxBytes ?? process.env.PULSENET_CACHE_MAX_BYTES ?? 262_144)
+    });
+
   const storageBackend =
     store instanceof FirestoreRestControlPlaneStore ? "firestore-rest" : "in-memory";
   const rtdnAuthMode = oidcVerifier.isConfigured()
@@ -202,7 +216,8 @@ export function createControlPlaneServer(options = {}) {
         maxRequestsPerSocket: server.maxRequestsPerSocket,
         maxConnections: server.maxConnections
       },
-      rateLimiter: typeof rateLimiter.stats === "function" ? rateLimiter.stats() : null
+      rateLimiter: typeof rateLimiter.stats === "function" ? rateLimiter.stats() : null,
+      responseCache: typeof responseCache.stats === "function" ? responseCache.stats() : null
     };
   };
 
@@ -214,6 +229,14 @@ export function createControlPlaneServer(options = {}) {
       nativeTlsEnabled,
       tlsMinVersion,
       tlsEcdhCurves
+    });
+
+  const getEdgeDiagnosticsProfile = () =>
+    buildEdgeDiagnosticsProfile({
+      region,
+      storageBackend,
+      nativeTlsEnabled,
+      cacheTtlSeconds: 30
     });
 
   const requestHandler = async (req, res) => {
@@ -238,7 +261,30 @@ export function createControlPlaneServer(options = {}) {
       }
 
       if (method === "GET" && path === "/v1/security/crypto-posture") {
-        return sendJson(res, 200, requestId, getCryptoPosture());
+        return sendCachedPublicJson(
+          req,
+          res,
+          requestId,
+          responseCache,
+          "public:crypto-posture",
+          nowProvider(),
+          30_000,
+          getCryptoPosture
+        );
+      }
+
+      if ((method === "GET" || method === "HEAD") && path === "/v1/diagnostics/edge-profile") {
+        return sendCachedPublicJson(
+          req,
+          res,
+          requestId,
+          responseCache,
+          "public:edge-profile",
+          nowProvider(),
+          30_000,
+          getEdgeDiagnosticsProfile,
+          { headOnly: method === "HEAD" }
+        );
       }
 
       if (method === "GET" && path === "/v1/runtime/footprint") {
@@ -354,11 +400,32 @@ export function createControlPlaneServer(options = {}) {
             remainingWindowQuota: quota.remaining
           });
         }
+        // Private per-device ETag computed strictly from records (never shared across devices,
+        // and never compressing encrypted AEAD envelopes to avoid compression side channels).
+        const recordsEtag = computeEtag(Buffer.from(JSON.stringify(records), "utf8"));
+        if (acceptEncryption !== ENVELOPE_VERSION && etagMatches(req.headers["if-none-match"], recordsEtag)) {
+          responseCache.record304(Buffer.byteLength(JSON.stringify(records), "utf8"));
+          res.writeHead(304, {
+            ETag: recordsEtag,
+            "Cache-Control": "private, no-cache",
+            Vary: "X-PulseNet-Accept-Encryption",
+            "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+            "X-Content-Type-Options": "nosniff",
+            "X-PulseNet-Crypto-Policy": `tls1.3-hybrid-pqc; aead=${ENVELOPE_VERSION}`,
+            "X-Request-Id": requestId
+          });
+          res.end();
+          return;
+        }
         return sendJson(res, 200, requestId, {
           region: `${region} (Mumbai)`,
           records,
           payloadEncrypted: false,
           remainingWindowQuota: quota.remaining
+        }, {
+          ETag: recordsEtag,
+          "Cache-Control": "private, no-cache",
+          Vary: "X-PulseNet-Accept-Encryption"
         });
       }
 
@@ -642,6 +709,7 @@ export function createControlPlaneServer(options = {}) {
     server,
     store,
     rateLimiter,
+    responseCache,
     billingSigningSecret,
     storageBackend,
     rtdnAuthMode,
@@ -649,7 +717,8 @@ export function createControlPlaneServer(options = {}) {
     requirePayloadEncryption,
     nativeTlsEnabled,
     getRuntimeFootprint,
-    getCryptoPosture
+    getCryptoPosture,
+    getEdgeDiagnosticsProfile
   };
 }
 
@@ -702,22 +771,67 @@ export function readBodyWithLimit(req, maxBytes) {
   });
 }
 
-function sendBuffer(res, statusCode, requestId, buffer) {
-  res.writeHead(statusCode, {
+function sendCachedPublicJson(
+  req,
+  res,
+  requestId,
+  cache,
+  cacheKey,
+  nowMs,
+  ttlMs,
+  payloadBuilder,
+  { headOnly = false } = {}
+) {
+  const { entry, cacheStatus } = cache.getOrCompute(cacheKey, nowMs, ttlMs, payloadBuilder);
+  const ttlSec = Math.max(1, Math.floor(ttlMs / 1_000));
+  const commonHeaders = {
+    "Content-Type": "application/json; charset=utf-8",
+    ETag: entry.etag,
+    "Cache-Control": `public, max-age=${ttlSec}, stale-while-revalidate=${ttlSec * 2}`,
+    Vary: "Accept-Encoding",
+    "X-PulseNet-Cache": cacheStatus,
+    "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+    "X-Content-Type-Options": "nosniff",
+    "X-PulseNet-Crypto-Policy": `tls1.3-hybrid-pqc; aead=${ENVELOPE_VERSION}`,
+    "X-Request-Id": requestId
+  };
+
+  if (etagMatches(req.headers["if-none-match"], entry.etag)) {
+    cache.record304(entry.raw.byteLength);
+    res.writeHead(304, commonHeaders);
+    res.end();
+    return;
+  }
+
+  const useGzip = Boolean(entry.gzip) && clientAcceptsGzip(req.headers["accept-encoding"]);
+  const outBuf = useGzip ? entry.gzip : entry.raw;
+  if (useGzip) {
+    cache.recordGzipSavings(entry.raw.byteLength, outBuf.byteLength);
+    commonHeaders["Content-Encoding"] = "gzip";
+  }
+  commonHeaders["Content-Length"] = outBuf.byteLength;
+  res.writeHead(200, commonHeaders);
+  res.end(headOnly ? undefined : outBuf);
+}
+
+function sendBuffer(res, statusCode, requestId, buffer, extraHeaders = null) {
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
     "X-Content-Type-Options": "nosniff",
     "X-PulseNet-Crypto-Policy": `tls1.3-hybrid-pqc; aead=${ENVELOPE_VERSION}`,
     "X-Request-Id": requestId,
+    ...(extraHeaders ?? {}),
     "Content-Length": buffer.byteLength
-  });
+  };
+  res.writeHead(statusCode, headers);
   res.end(buffer);
 }
 
-function sendJson(res, statusCode, requestId, payload) {
+function sendJson(res, statusCode, requestId, payload, extraHeaders = null) {
   const body = Buffer.from(JSON.stringify(payload), "utf8");
-  sendBuffer(res, statusCode, requestId, body);
+  sendBuffer(res, statusCode, requestId, body, extraHeaders);
 }
 
 const isDirectEntry =

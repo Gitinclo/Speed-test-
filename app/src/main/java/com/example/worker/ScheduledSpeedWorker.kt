@@ -102,6 +102,18 @@ class ScheduledSpeedWorker(
             return Result.success()
         }
 
+        val powerSnapshot = container.devicePowerRuntimeInspector.captureSnapshot(
+            requireBatteryNotLow = settings.requireBatteryNotLow,
+            requireCharging = settings.requireChargingForBackground
+        )
+        if (!powerSnapshot.decision.allowed) {
+            container.settingsRepository.recordBackgroundRunStatus(
+                timestampMillis = now,
+                status = powerSnapshot.decision.reason
+            )
+            return Result.success()
+        }
+
         // Guardrail 6.1: Enforce daily UTC scheduled background test cap (96 runs/day)
         when (val dailyQuota = container.guardrailQuotaRepository.tryConsumeDailyBackgroundRun(now)) {
             is QuotaDecision.Blocked -> {

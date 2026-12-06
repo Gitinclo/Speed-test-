@@ -207,6 +207,200 @@ test("telemetry sync enforces HMAC, redacts PII, deduplicates records, and block
   }
 });
 
+test("POST/GET /v1/sync/telemetry supports AES-256-GCM HKDF envelopes, rejects tampered/AAD-mismatched ciphertexts, and enforces strict mode", async () => {
+  const {
+    ENVELOPE_VERSION,
+    encryptTelemetryEnvelope,
+    decryptTelemetryEnvelope
+  } = await import("../lib/envelopeCrypto.mjs");
+
+  const deviceKey = Buffer.alloc(32, 0x42);
+  const keyId = sha256Hex(deviceKey).slice(0, 12);
+  const srv = await startTestServer({
+    requireRegisteredDeviceKeys: true,
+    requirePayloadEncryption: true,
+    registeredDeviceKeys: new Map([[keyId, deviceKey]])
+  });
+
+  try {
+    const now = Date.now();
+    const path = "/v1/sync/telemetry";
+
+    // 1. Plaintext POST must be rejected when PULSENET_REQUIRE_PAYLOAD_ENCRYPTION=true
+    const plaintextNonce = "nonce_plain_001";
+    const plaintextBody = JSON.stringify({
+      deviceKeyId: keyId,
+      clientTimestampMillis: now,
+      idempotencyNonce: plaintextNonce,
+      records: [
+        {
+          recordTimestampMillis: now - 1_000,
+          downloadMbps: 300.5,
+          uploadMbps: 120.2,
+          pingMs: 11.4,
+          jitterMs: 1.2,
+          networkType: "WIFI",
+          redactedNetworkLabel: "Wi-Fi (Redacted)",
+          serverRegion: "BOM",
+          dataUsedMb: 42.0
+        }
+      ]
+    });
+    const plainResp = await fetch(`${srv.baseUrl}${path}`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path,
+        rawBody: plaintextBody,
+        keyId,
+        keyBytes: deviceKey,
+        timestampMs: now,
+        nonce: plaintextNonce
+      }),
+      body: plaintextBody
+    });
+    assert.equal(plainResp.status, 400);
+
+    // 2. Valid AES-256-GCM encrypted envelope succeeds
+    const encNonce = "nonce_aead_001";
+    const records = [
+      {
+        recordTimestampMillis: now - 500,
+        downloadMbps: 615.8,
+        uploadMbps: 240.4,
+        pingMs: 8.9,
+        jitterMs: 0.9,
+        networkType: "WIFI",
+        redactedNetworkLabel: "HomeFiber",
+        serverRegion: "BOM",
+        dataUsedMb: 64.0
+      }
+    ];
+    const envelope = encryptTelemetryEnvelope({
+      plaintextJson: JSON.stringify(records),
+      masterDeviceKeyBytes: deviceKey,
+      keyId,
+      timestampMs: now,
+      nonce: encNonce,
+      method: "POST",
+      path
+    });
+    const encBody = JSON.stringify({
+      deviceKeyId: keyId,
+      clientTimestampMillis: now,
+      idempotencyNonce: encNonce,
+      records: [],
+      encryptedEnvelope: envelope
+    });
+    const encResp = await fetch(`${srv.baseUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "X-PulseNet-Payload-Encryption": ENVELOPE_VERSION,
+        ...buildSignedHeaders({
+          method: "POST",
+          path,
+          rawBody: encBody,
+          keyId,
+          keyBytes: deviceKey,
+          timestampMs: now,
+          nonce: encNonce
+        })
+      },
+      body: encBody
+    });
+    assert.equal(encResp.status, 200);
+    const encResult = await encResp.json();
+    assert.equal(encResult.acceptedCount, 1);
+    assert.equal(encResult.payloadEncrypted, true);
+
+    // 3. Replaying valid envelope with different nonce (AAD mismatch) must fail closed
+    const wrongNonce = "nonce_aead_002";
+    const mismatchBody = JSON.stringify({
+      deviceKeyId: keyId,
+      clientTimestampMillis: now,
+      idempotencyNonce: wrongNonce,
+      records: [],
+      encryptedEnvelope: envelope
+    });
+    const mismatchResp = await fetch(`${srv.baseUrl}${path}`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path,
+        rawBody: mismatchBody,
+        keyId,
+        keyBytes: deviceKey,
+        timestampMs: now,
+        nonce: wrongNonce
+      }),
+      body: mismatchBody
+    });
+    assert.equal(mismatchResp.status, 400);
+
+    // 4. GET /v1/sync/telemetry with X-PulseNet-Accept-Encryption returns decryptable AES-256-GCM envelope
+    const getNonce = "nonce_get_aead_001";
+    const getResp = await fetch(`${srv.baseUrl}${path}?since=0&limit=10`, {
+      method: "GET",
+      headers: {
+        "X-PulseNet-Accept-Encryption": ENVELOPE_VERSION,
+        ...buildSignedHeaders({
+          method: "GET",
+          path,
+          rawBody: "",
+          keyId,
+          keyBytes: deviceKey,
+          timestampMs: now,
+          nonce: getNonce
+        })
+      }
+    });
+    assert.equal(getResp.status, 200);
+    const getPayload = await getResp.json();
+    assert.equal(getPayload.payloadEncrypted, true);
+    assert.equal(getPayload.records.length, 0);
+    assert.equal(getPayload.encryptedEnvelope.version, ENVELOPE_VERSION);
+
+    const decrypted = decryptTelemetryEnvelope({
+      envelope: getPayload.encryptedEnvelope,
+      masterDeviceKeyBytes: deviceKey,
+      keyId,
+      timestampMs: now,
+      nonce: getNonce,
+      method: "GET",
+      path
+    });
+    assert.equal(decrypted.ok, true);
+    const parsedRecords = JSON.parse(decrypted.plaintextJson);
+    assert.equal(parsedRecords.length, 1);
+    assert.equal(parsedRecords[0].downloadMbps, 615.8);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("GET /v1/security/crypto-posture advertises hybrid TLS 1.3 PQC posture and security headers", async () => {
+  const srv = await startTestServer({
+    requirePayloadEncryption: false
+  });
+  try {
+    const resp = await fetch(`${srv.baseUrl}/v1/security/crypto-posture`);
+    assert.equal(resp.status, 200);
+    assert.match(resp.headers.get("strict-transport-security") ?? "", /max-age=63072000/);
+    assert.match(resp.headers.get("x-pulsenet-crypto-policy") ?? "", /tls1\.3-hybrid-pqc/);
+
+    const posture = await resp.json();
+    assert.equal(posture.tlsMinVersion, "TLSv1.3");
+    assert.ok(posture.preferredKeyExchangeGroups.includes("X25519MLKEM768"));
+    assert.equal(posture.payloadEncryption.cipher, "AES-256-GCM");
+    assert.equal(posture.payloadEncryption.kdf, "HKDF-SHA256");
+    assert.equal(posture.payloadEncryption.postGroverSecurityBits, 128);
+    assert.equal(posture.payloadEncryption.mode, "hybrid-with-fallback");
+  } finally {
+    await srv.close();
+  }
+});
+
+
 test("Play RTDN webhook enforces bearer auth, validates packageName & SKU, deduplicates messageId, and backs /v1/billing/verify", async () => {
   const rtdnToken = "test-rtdn-secret-token";
   const keyId = "devkey999888";
@@ -1124,4 +1318,183 @@ test("GET /v1/security/crypto-posture advertises hybrid TLS 1.3 PQC posture and 
     await srv.close();
   }
 });
+
+test("BoundedResponseCache and GET/HEAD /v1/diagnostics/edge-profile enforce LRU bounds, ETag 304, gzip, and expose footprint metrics", async () => {
+  const http = await import("node:http");
+  const zlib = await import("node:zlib");
+  const { BoundedResponseCache } = await import("../lib/responseCache.mjs");
+
+  // 1. Verify strict LRU eviction bounds on BoundedResponseCache
+  const tinyCache = new BoundedResponseCache({ maxEntries: 2, maxBytes: 4096 });
+  tinyCache.getOrCompute("k1", 1000, 60_000, () => ({ v: "one".repeat(30) }));
+  tinyCache.getOrCompute("k2", 1001, 60_000, () => ({ v: "two".repeat(30) }));
+  tinyCache.getOrCompute("k1", 1002, 60_000, () => ({ v: "should-hit" })); // refresh k1
+  tinyCache.getOrCompute("k3", 1003, 60_000, () => ({ v: "three".repeat(30) })); // evicts k2
+  const cacheStats = tinyCache.stats();
+  assert.equal(cacheStats.entries, 2);
+  assert.equal(cacheStats.hits, 1);
+  assert.equal(cacheStats.evictions, 1);
+
+  // 2. Verify live GET/HEAD /v1/diagnostics/edge-profile ETag 304 + real raw gzip encoding
+  const srv = await startTestServer();
+  const port = srv.server.address().port;
+
+  const rawRequest = ({ method = "GET", path, headers = {} }) =>
+    new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, method, path, headers }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks)
+          })
+        );
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+  try {
+    // First GET (MISS) with Accept-Encoding: gzip
+    const first = await rawRequest({
+      path: "/v1/diagnostics/edge-profile",
+      headers: { "Accept-Encoding": "gzip" }
+    });
+    assert.equal(first.status, 200);
+    assert.equal(first.headers["x-pulsenet-cache"], "MISS");
+    assert.equal(first.headers["content-encoding"], "gzip");
+    assert.ok(first.headers.etag);
+    const decoded = JSON.parse(zlib.gunzipSync(first.body).toString("utf8"));
+    assert.equal(decoded.protocolCapabilities.http2Supported, true);
+    assert.equal(decoded.protocolCapabilities.http3EdgeRecommended, true);
+
+    // Second GET (HIT) with identity encoding returns uncompressed JSON
+    const second = await rawRequest({
+      path: "/v1/diagnostics/edge-profile",
+      headers: { "Accept-Encoding": "identity" }
+    });
+    assert.equal(second.status, 200);
+    assert.equal(second.headers["x-pulsenet-cache"], "HIT");
+    assert.equal(second.headers["content-encoding"], undefined);
+    assert.equal(second.headers.etag, first.headers.etag);
+
+    // Third GET with matching If-None-Match returns 304 Not Modified with empty body
+    const notMod = await rawRequest({
+      path: "/v1/diagnostics/edge-profile",
+      headers: { "If-None-Match": first.headers.etag }
+    });
+    assert.equal(notMod.status, 304);
+    assert.equal(notMod.body.byteLength, 0);
+
+    // HEAD probe returns 200 with zero body bytes (for burst packet-loss sweeps)
+    const headResp = await rawRequest({
+      method: "HEAD",
+      path: "/v1/diagnostics/edge-profile",
+      headers: { "Accept-Encoding": "identity" }
+    });
+    assert.equal(headResp.status, 200);
+    assert.equal(headResp.body.byteLength, 0);
+
+    // Runtime footprint exposes live responseCache stats
+    const fpResp = await fetch(`${srv.baseUrl}/v1/runtime/footprint`);
+    assert.equal(fpResp.status, 200);
+    const fp = await fpResp.json();
+    assert.ok(fp.responseCache.hits >= 2);
+    assert.ok(fp.responseCache.notModified304Count >= 1);
+    assert.ok(fp.responseCache.bytesSavedByGzip > 0);
+    assert.ok(fp.responseCache.bytesSavedBy304 > 0);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("GET /v1/sync/telemetry emits private per-device ETag and returns 304 Not Modified on matching If-None-Match", async () => {
+  const deviceKey = Buffer.alloc(32, 0x55);
+  const keyId = sha256Hex(deviceKey).slice(0, 12);
+  const srv = await startTestServer({
+    requireRegisteredDeviceKeys: true,
+    requirePayloadEncryption: false,
+    registeredDeviceKeys: new Map([[keyId, deviceKey]])
+  });
+
+  try {
+    const now = Date.now();
+    const path = "/v1/sync/telemetry";
+
+    // Seed one record
+    const postBody = JSON.stringify({
+      deviceKeyId: keyId,
+      clientTimestampMillis: now,
+      idempotencyNonce: "nonce_etag_post_1",
+      records: [
+        {
+          recordTimestampMillis: now - 500,
+          downloadMbps: 420.0,
+          uploadMbps: 180.0,
+          pingMs: 9.5,
+          jitterMs: 1.1,
+          networkType: "WIFI",
+          redactedNetworkLabel: "Wi-Fi",
+          serverRegion: "BOM",
+          dataUsedMb: 30.0
+        }
+      ]
+    });
+    const postResp = await fetch(`${srv.baseUrl}${path}`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path,
+        rawBody: postBody,
+        keyId,
+        keyBytes: deviceKey,
+        timestampMs: now,
+        nonce: "nonce_etag_post_1"
+      }),
+      body: postBody
+    });
+    assert.equal(postResp.status, 200);
+
+    // First GET receives private ETag
+    const get1 = await fetch(`${srv.baseUrl}${path}?since=0&limit=10`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path,
+        rawBody: "",
+        keyId,
+        keyBytes: deviceKey,
+        timestampMs: now,
+        nonce: "nonce_etag_get_1"
+      })
+    });
+    assert.equal(get1.status, 200);
+    const etag = get1.headers.get("etag");
+    assert.ok(etag);
+    assert.equal(get1.headers.get("cache-control"), "private, no-cache");
+
+    // Second GET with matching If-None-Match returns 304 Not Modified
+    const get2 = await fetch(`${srv.baseUrl}${path}?since=0&limit=10`, {
+      method: "GET",
+      headers: {
+        "If-None-Match": etag,
+        ...buildSignedHeaders({
+          method: "GET",
+          path,
+          rawBody: "",
+          keyId,
+          keyBytes: deviceKey,
+          timestampMs: now,
+          nonce: "nonce_etag_get_2"
+        })
+      }
+    });
+    assert.equal(get2.status, 304);
+  } finally {
+    await srv.close();
+  }
+});
+
 

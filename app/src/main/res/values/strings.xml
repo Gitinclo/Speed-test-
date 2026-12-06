@@ -330,4 +330,11 @@
     <string name="cloud_rotate_dialog_body">Generates a fresh 256-bit secret wrapped by Android Keystore and increments the key epoch. If your control plane enforces strict key registration, re-register the new Key ID.</string>
     <string name="cloud_rotate_confirm">Rotate Key</string>
     <string name="cloud_rotate_cancel">Cancel</string>
+
+    <!-- Protocol, Burst Packet Loss, Privacy & Power Diagnostics Suite -->
+    <string name="diag_protocol_suite_title">Protocol, Burst Loss &amp; Privacy Suite</string>
+    <string name="diag_protocol_suite_subtitle">DNS/DoH, HTTP/3, 12-probe burst jitter, VPN &amp; battery guardrails</string>
+    <string name="diag_protocol_suite_icon_cd">Protocol and burst network quality audit</string>
+    <string name="diag_protocol_suite_idle">Measures cold DNS/TCP/TLS/TTFB handshake timing, System DNS vs. DoH, HTTP/3 Alt-Svc readiness, 12-probe burst packet loss, VPN/Private DNS posture, and adaptive battery guardrails.</string>
+    <string name="diag_protocol_recommendations_title">Optimization &amp; Privacy Insights (%1$d)</string>
 </resources>

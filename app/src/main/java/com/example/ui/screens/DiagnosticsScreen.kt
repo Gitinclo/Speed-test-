@@ -55,10 +55,12 @@ import com.example.domain.diagnostics.LanWanDiagnosticResult
 import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.NatClassification
 import com.example.domain.diagnostics.PqcScanTarget
+import com.example.domain.diagnostics.ProtocolSuiteTarget
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.StackPreference
 import com.example.ui.components.ConcurrencyBenchmarkCard
 import com.example.ui.components.ProFeatureLockOverlay
+import com.example.ui.components.ProtocolBurstPrivacyCard
 import com.example.ui.components.SocketEfficiencyLabCard
 import com.example.ui.components.TlsPqcReadinessCard
 import com.example.ui.theme.AmberPulse
@@ -91,6 +93,8 @@ fun DiagnosticsScreen(
     onRunConcurrencyBenchmark: () -> Unit = {},
     onSelectPqcTarget: (PqcScanTarget) -> Unit = {},
     onRunTlsPqcAudit: () -> Unit = {},
+    onSelectProtocolTarget: (ProtocolSuiteTarget) -> Unit = {},
+    onRunProtocolSuiteAudit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -241,6 +245,14 @@ fun DiagnosticsScreen(
                 state = uiState.tlsPqcAudit,
                 onSelectTarget = onSelectPqcTarget,
                 onRunScan = onRunTlsPqcAudit
+            )
+
+            // Module 7: Protocol (DNS/DoH/HTTP/3), Burst Packet Loss, Privacy & Power Guardrails
+            ProtocolBurstPrivacyCard(
+                selectedTarget = uiState.selectedProtocolTarget,
+                state = uiState.protocolSuiteAudit,
+                onSelectTarget = onSelectProtocolTarget,
+                onRunAudit = onRunProtocolSuiteAudit
             )
 
             Spacer(modifier = Modifier.height(16.dp))

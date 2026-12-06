@@ -250,6 +250,37 @@ class ConnectivityMonitor(private val context: Context) {
         return Pair(ipv4, ipv6)
     }
 
+    /**
+     * Zero-permission read of active LinkProperties privacy indicators (Private DNS / DoT & HTTP proxy).
+     */
+    fun captureLinkPrivacySignals(): LinkPrivacySignals {
+        val activeNetwork = connectivityManager.activeNetwork ?: return LinkPrivacySignals()
+        val linkProps = runCatching {
+            connectivityManager.getLinkProperties(activeNetwork)
+        }.getOrNull() ?: return LinkPrivacySignals()
+
+        val privateDnsActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { linkProps.isPrivateDnsActive }.getOrDefault(false)
+        } else {
+            false
+        }
+        val privateDnsServer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { linkProps.privateDnsServerName }.getOrNull()
+        } else {
+            null
+        }
+        val proxyInfo = runCatching { linkProps.httpProxy }.getOrNull()
+        val proxyHost = proxyInfo?.host?.takeIf { it.isNotBlank() }
+        val proxyPort = proxyInfo?.port?.takeIf { it > 0 }
+
+        return LinkPrivacySignals(
+            privateDnsActive = privateDnsActive,
+            privateDnsServerName = privateDnsServer,
+            httpProxyHost = proxyHost,
+            httpProxyPort = proxyPort
+        )
+    }
+
     private fun resolveWifiSsid(caps: NetworkCapabilities): String? {
         val fromCaps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             (caps.transportInfo as? WifiInfo)?.ssid
@@ -266,3 +297,10 @@ class ConnectivityMonitor(private val context: Context) {
         }
     }
 }
+
+data class LinkPrivacySignals(
+    val privateDnsActive: Boolean = false,
+    val privateDnsServerName: String? = null,
+    val httpProxyHost: String? = null,
+    val httpProxyPort: Int? = null
+)

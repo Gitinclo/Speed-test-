@@ -10,6 +10,8 @@ import com.example.domain.diagnostics.LanWanDiagnosticResult
 import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.NatClassification
 import com.example.domain.diagnostics.PqcScanTarget
+import com.example.domain.diagnostics.ProtocolSuiteAuditResult
+import com.example.domain.diagnostics.ProtocolSuiteTarget
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.StackPreference
 import com.example.domain.diagnostics.TlsPqcAuditResult
@@ -48,12 +50,18 @@ import kotlin.math.abs
  *  1. LAN vs. WAN hop isolation (default gateway probe vs. WAN edge probe + Wi-Fi PHY telemetry)
  *  2. IPv4 vs. IPv6 dual-stack socket RTT comparison + CGNAT/RFC 1918 NAT classification
  *  3. Multi-region edge path latency comparison across all configured [ServerRegion] PoPs
+ *  4. Protocol (DNS/DoH/HTTP/3), burst packet-loss, privacy posture, and adaptive power audit
  */
 class NetworkDiagnosticsEngine(
     private val connectivityMonitor: ConnectivityMonitor,
     private val latencyTracker: LatencyTracker,
     private val speedTestEngine: SpeedTestEngine,
-    private val tlsPqcInspector: TlsPqcReadinessInspector = TlsPqcReadinessInspector()
+    private val tlsPqcInspector: TlsPqcReadinessInspector = TlsPqcReadinessInspector(),
+    private val powerRuntimeInspector: DevicePowerRuntimeInspector? = null,
+    private val protocolBurstInspector: ProtocolAndBurstDiagnosticsInspector = ProtocolAndBurstDiagnosticsInspector(
+        connectivityMonitor = connectivityMonitor,
+        powerRuntimeInspector = powerRuntimeInspector
+    )
 ) {
 
     suspend fun inspectTlsPqcReadiness(
@@ -66,6 +74,18 @@ class NetworkDiagnosticsEngine(
         settings = settings,
         controlPlaneBaseUrl = controlPlaneBaseUrl,
         payloadEnvelopeEncryptionActive = payloadEnvelopeEncryptionActive
+    )
+
+    suspend fun runProtocolBurstPrivacyAudit(
+        target: ProtocolSuiteTarget,
+        settings: UserSettings,
+        controlPlaneBaseUrl: String,
+        onProgress: (String) -> Unit = {}
+    ): ProtocolSuiteAuditResult = protocolBurstInspector.runAudit(
+        target = target,
+        settings = settings,
+        controlPlaneBaseUrl = controlPlaneBaseUrl,
+        onProgress = onProgress
     )
 
     suspend fun runLanWanDiagnostic(
