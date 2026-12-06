@@ -6,11 +6,17 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.HistoryRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.network.NetworkDiagnosticsEngine
+import com.example.domain.diagnostics.ConcurrencyBenchmarkResult
+import com.example.domain.diagnostics.ConcurrencySweepPreset
+import com.example.domain.diagnostics.ConcurrencyTierMetric
 import com.example.domain.diagnostics.DiagnosticModuleState
 import com.example.domain.diagnostics.DualStackNatResult
 import com.example.domain.diagnostics.LanWanDiagnosticResult
 import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.RegionLatencyProbe
+import com.example.domain.diagnostics.SocketEfficiencyCalculator
+import com.example.domain.diagnostics.SocketLabConfig
+import com.example.domain.diagnostics.SocketLabReport
 import com.example.domain.model.NetworkDiagnosticError
 import com.example.domain.model.SpeedTestRecord
 import kotlinx.coroutines.CancellationException
@@ -27,12 +33,18 @@ data class DiagnosticsUiState(
     val lanWan: DiagnosticModuleState<LanWanDiagnosticResult> = DiagnosticModuleState.Idle,
     val dualStackNat: DiagnosticModuleState<DualStackNatResult> = DiagnosticModuleState.Idle,
     val multiRegion: DiagnosticModuleState<MultiRegionPathResult> = DiagnosticModuleState.Idle,
-    val partialRegionProbes: List<RegionLatencyProbe> = emptyList()
+    val partialRegionProbes: List<RegionLatencyProbe> = emptyList(),
+    val socketLabConfig: SocketLabConfig = SocketLabConfig(),
+    val socketLabReport: SocketLabReport = SocketEfficiencyCalculator.evaluate(SocketLabConfig()),
+    val selectedConcurrencyPreset: ConcurrencySweepPreset = ConcurrencySweepPreset.QUICK_SWEEP,
+    val concurrencyBenchmark: DiagnosticModuleState<ConcurrencyBenchmarkResult> = DiagnosticModuleState.Idle,
+    val partialConcurrencyTiers: List<ConcurrencyTierMetric> = emptyList()
 ) {
     val isAnyRunning: Boolean
         get() = lanWan is DiagnosticModuleState.Running ||
             dualStackNat is DiagnosticModuleState.Running ||
-            multiRegion is DiagnosticModuleState.Running
+            multiRegion is DiagnosticModuleState.Running ||
+            concurrencyBenchmark is DiagnosticModuleState.Running
 }
 
 class DiagnosticsViewModel(
@@ -54,7 +66,39 @@ class DiagnosticsViewModel(
     private var lanWanJob: Job? = null
     private var dualStackJob: Job? = null
     private var multiRegionJob: Job? = null
+    private var concurrencyJob: Job? = null
     private var runAllJob: Job? = null
+
+    fun updateSocketLabTargetConnections(targetConnections: Long) {
+        _uiState.update { state ->
+            val updatedConfig = state.socketLabConfig.copy(targetConnections = targetConnections)
+            state.copy(
+                socketLabConfig = updatedConfig,
+                socketLabReport = SocketEfficiencyCalculator.evaluate(updatedConfig)
+            )
+        }
+    }
+
+    fun updateSocketLabRamBudget(ramBudgetGb: Int) {
+        _uiState.update { state ->
+            val updatedConfig = state.socketLabConfig.copy(ramBudgetGb = ramBudgetGb)
+            state.copy(
+                socketLabConfig = updatedConfig,
+                socketLabReport = SocketEfficiencyCalculator.evaluate(updatedConfig)
+            )
+        }
+    }
+
+    fun selectConcurrencyPreset(preset: ConcurrencySweepPreset) {
+        _uiState.update { it.copy(selectedConcurrencyPreset = preset) }
+    }
+
+    fun runConcurrencyBenchmark() {
+        concurrencyJob?.cancel()
+        concurrencyJob = viewModelScope.launch {
+            executeConcurrencyBenchmark()
+        }
+    }
 
     fun runAllDiagnostics() {
         cancelAll()
@@ -91,11 +135,13 @@ class DiagnosticsViewModel(
         lanWanJob?.cancel()
         dualStackJob?.cancel()
         multiRegionJob?.cancel()
+        concurrencyJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 lanWan = if (state.lanWan is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.lanWan,
                 dualStackNat = if (state.dualStackNat is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.dualStackNat,
-                multiRegion = if (state.multiRegion is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.multiRegion
+                multiRegion = if (state.multiRegion is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.multiRegion,
+                concurrencyBenchmark = if (state.concurrencyBenchmark is DiagnosticModuleState.Running) DiagnosticModuleState.Idle else state.concurrencyBenchmark
             )
         }
     }
@@ -161,6 +207,74 @@ class DiagnosticsViewModel(
             val typed = NetworkDiagnosticError.fromThrowable(e, phase = "multi-region latency")
             _uiState.update {
                 it.copy(multiRegion = DiagnosticModuleState.Error(typed.userMessage))
+            }
+        }
+    }
+
+    private suspend fun executeConcurrencyBenchmark() {
+        val preset = _uiState.value.selectedConcurrencyPreset
+        _uiState.update {
+            it.copy(
+                concurrencyBenchmark = DiagnosticModuleState.Running(
+                    "Running ${preset.label} concurrency sweep…"
+                ),
+                partialConcurrencyTiers = emptyList()
+            )
+        }
+        try {
+            val settings = settingsRepository.getCurrentSettings()
+            val result = diagnosticsEngine.runConcurrencyBenchmark(
+                settings = settings,
+                preset = preset
+            ) { partial ->
+                _uiState.update { it.copy(partialConcurrencyTiers = partial) }
+            }
+            _uiState.update {
+                it.copy(
+                    concurrencyBenchmark = DiagnosticModuleState.Ready(result),
+                    partialConcurrencyTiers = result.tiers
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val typed = NetworkDiagnosticError.fromThrowable(e, phase = "concurrency benchmark")
+            _uiState.update {
+                it.copy(concurrencyBenchmark = DiagnosticModuleState.Error(typed.userMessage))
+            }
+        }
+    }
+
+    private suspend fun executeConcurrencyBenchmark() {
+        val preset = _uiState.value.selectedConcurrencyPreset
+        _uiState.update {
+            it.copy(
+                concurrencyBenchmark = DiagnosticModuleState.Running(
+                    "Running ${preset.label} concurrency sweep…"
+                ),
+                partialConcurrencyTiers = emptyList()
+            )
+        }
+        try {
+            val settings = settingsRepository.getCurrentSettings()
+            val result = diagnosticsEngine.runConcurrencyBenchmark(
+                settings = settings,
+                preset = preset
+            ) { partial ->
+                _uiState.update { it.copy(partialConcurrencyTiers = partial) }
+            }
+            _uiState.update {
+                it.copy(
+                    concurrencyBenchmark = DiagnosticModuleState.Ready(result),
+                    partialConcurrencyTiers = result.tiers
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val typed = NetworkDiagnosticError.fromThrowable(e, phase = "concurrency benchmark")
+            _uiState.update {
+                it.copy(concurrencyBenchmark = DiagnosticModuleState.Error(typed.userMessage))
             }
         }
     }

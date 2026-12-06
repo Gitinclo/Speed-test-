@@ -17,6 +17,16 @@ import { ALLOWED_SUBSCRIPTION_IDS, ControlPlaneStore } from "./lib/store.mjs";
 
 const MAX_BATCH_RECORDS = 50;
 const DEFAULT_ALLOWED_PACKAGE_NAME = "com.aistudio.pulsenet.kxwrmq";
+const STATIC_NOT_FOUND_BODY = Buffer.from(JSON.stringify({ error: "Not found" }), "utf8");
+const STATIC_INTERNAL_ERROR_BODY = Buffer.from(
+  JSON.stringify({ error: "Internal control-plane error." }),
+  "utf8"
+);
+const STATIC_NOT_FOUND_BODY = Buffer.from(JSON.stringify({ error: "Not found" }), "utf8");
+const STATIC_INTERNAL_ERROR_BODY = Buffer.from(
+  JSON.stringify({ error: "Internal control-plane error." }),
+  "utf8"
+);
 
 export function createControlPlaneStore({
   projectId = process.env.GCP_PROJECT_ID ?? "",
@@ -151,6 +161,34 @@ export function createControlPlaneServer(options = {}) {
       ? "static-bearer"
       : "unconfigured";
 
+  let activeConnections = 0;
+  let peakConnections = 0;
+
+  const getRuntimeFootprint = () => {
+    const mem = process.memoryUsage();
+    return {
+      region,
+      storageBackend,
+      rtdnAuthMode,
+      activeConnections,
+      peakConnections,
+      memory: {
+        rssBytes: mem.rss,
+        heapUsedBytes: mem.heapUsed,
+        heapTotalBytes: mem.heapTotal,
+        externalBytes: mem.external
+      },
+      httpTuning: {
+        keepAliveTimeoutMs: server.keepAliveTimeout,
+        headersTimeoutMs: server.headersTimeout,
+        requestTimeoutMs: server.requestTimeout,
+        maxRequestsPerSocket: server.maxRequestsPerSocket,
+        maxConnections: server.maxConnections
+      },
+      rateLimiter: typeof rateLimiter.stats === "function" ? rateLimiter.stats() : null
+    };
+  };
+
   const server = http.createServer(async (req, res) => {
     const requestId = crypto.randomUUID();
     const reqUrl = new URL(req.url ?? "/", "http://localhost");
@@ -166,8 +204,13 @@ export function createControlPlaneServer(options = {}) {
           storageBackend,
           rtdnAuthMode,
           strictKeyRegistration: requireRegisteredDeviceKeys,
+          activeConnections,
           speedTestEdgeRouting: "Cloudflare Edge ($0 Origin Egress)"
         });
+      }
+
+      if (method === "GET" && path === "/v1/runtime/footprint") {
+        return sendJson(res, 200, requestId, getRuntimeFootprint());
       }
 
       if (method === "GET" && path === "/v1/quota/status") {
@@ -448,7 +491,7 @@ export function createControlPlaneServer(options = {}) {
         return sendJson(res, 200, requestId, outcome);
       }
 
-      return sendJson(res, 404, requestId, { error: "Not found" });
+      return sendBuffer(res, 404, requestId, STATIC_NOT_FOUND_BODY);
     } catch (err) {
       logger.error("control_plane_unhandled_error", {
         requestId,
@@ -458,9 +501,27 @@ export function createControlPlaneServer(options = {}) {
         errorMessage: err?.message ?? "Internal control-plane error."
       });
       if (!res.headersSent) {
-        return sendJson(res, 500, requestId, { error: "Internal control-plane error." });
+        return sendBuffer(res, 500, requestId, STATIC_INTERNAL_ERROR_BODY);
       }
     }
+  });
+
+  // High-density HTTP keep-alive & slow-client protection aligned with Cloud Run concurrency
+  server.keepAliveTimeout = Number(options.keepAliveTimeoutMs ?? process.env.PULSENET_KEEPALIVE_TIMEOUT_MS ?? 15_000);
+  server.headersTimeout = Number(options.headersTimeoutMs ?? process.env.PULSENET_HEADERS_TIMEOUT_MS ?? 10_000);
+  server.requestTimeout = Number(options.requestTimeoutMs ?? process.env.PULSENET_REQUEST_TIMEOUT_MS ?? 30_000);
+  server.maxRequestsPerSocket = Number(options.maxRequestsPerSocket ?? process.env.PULSENET_MAX_REQUESTS_PER_SOCKET ?? 1_000);
+  server.maxConnections = Number(options.maxConnections ?? process.env.PULSENET_MAX_CONNECTIONS ?? 2_048);
+
+  server.on("connection", (socket) => {
+    socket.setNoDelay(true);
+    activeConnections += 1;
+    if (activeConnections > peakConnections) {
+      peakConnections = activeConnections;
+    }
+    socket.once("close", () => {
+      activeConnections = Math.max(0, activeConnections - 1);
+    });
   });
 
   return {
@@ -470,7 +531,8 @@ export function createControlPlaneServer(options = {}) {
     billingSigningSecret,
     storageBackend,
     rtdnAuthMode,
-    requireRegisteredDeviceKeys
+    requireRegisteredDeviceKeys,
+    getRuntimeFootprint
   };
 }
 
@@ -523,16 +585,20 @@ export function readBodyWithLimit(req, maxBytes) {
   });
 }
 
-function sendJson(res, statusCode, requestId, payload) {
-  const body = JSON.stringify(payload);
+function sendBuffer(res, statusCode, requestId, buffer) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "X-Request-Id": requestId,
-    "Content-Length": Buffer.byteLength(body, "utf8")
+    "Content-Length": buffer.byteLength
   });
-  res.end(body);
+  res.end(buffer);
+}
+
+function sendJson(res, statusCode, requestId, payload) {
+  const body = Buffer.from(JSON.stringify(payload), "utf8");
+  sendBuffer(res, statusCode, requestId, body);
 }
 
 const isDirectEntry =

@@ -332,7 +332,11 @@ fun PulseNetApp(
                             onRunDualStack = diagnosticsViewModel::runDualStackDiagnostic,
                             onRunMultiRegion = diagnosticsViewModel::runMultiRegionDiagnostic,
                             hasProAccess = entitlement.hasProAccess(),
-                            onUnlockPro = openPaywall
+                            onUnlockPro = openPaywall,
+                            onSelectSocketLabConnections = diagnosticsViewModel::updateSocketLabTargetConnections,
+                            onSelectSocketLabRamGb = diagnosticsViewModel::updateSocketLabRamBudget,
+                            onSelectConcurrencyPreset = diagnosticsViewModel::selectConcurrencyPreset,
+                            onRunConcurrencyBenchmark = diagnosticsViewModel::runConcurrencyBenchmark
                         )
                     }
 

@@ -877,3 +877,113 @@ test("enforces concurrent rate limits, time-window reset, replay-window expiry, 
     await srv.close();
   }
 });
+
+test("SlabSlidingWindowRateLimiter wraps ring slots, evicts LRU keys under pressure, and powers /v1/runtime/footprint", async () => {
+  const { SlabSlidingWindowRateLimiter } = await import("../lib/slabRingLimiter.mjs");
+
+  const limiter = new SlabSlidingWindowRateLimiter({
+    maxRequests: 3,
+    windowMs: 1_000,
+    maxTrackedKeys: 2
+  });
+
+  // Ring buffer fill and reject at capacity
+  assert.equal(limiter.consume("dev_a", 100).allowed, true);
+  assert.equal(limiter.consume("dev_a", 200).allowed, true);
+  assert.equal(limiter.consume("dev_a", 300).allowed, true);
+  const rejected = limiter.consume("dev_a", 400);
+  assert.equal(rejected.allowed, false);
+  assert.ok(rejected.retryAfterSeconds >= 1);
+
+  // Advance clock past first timestamp (100) so circular ring head advances & wraps cleanly
+  assert.equal(limiter.consume("dev_a", 1_150).allowed, true);
+  assert.equal(limiter.remaining("dev_a", 1_150), 0);
+
+  // Fill second slot, then add third key to trigger bounded LRU eviction without growing slab
+  assert.equal(limiter.consume("dev_b", 1_160).allowed, true);
+  assert.equal(limiter.consume("dev_c", 1_170).allowed, true);
+
+  const stats = limiter.stats();
+  assert.equal(stats.implementation, "typed-array-ring-slab");
+  assert.equal(stats.metadataBytesPerSlot, 16);
+  assert.equal(stats.trackedKeys, 2);
+  assert.equal(stats.allocatedRings, 2);
+  assert.ok(stats.totalEvicted >= 1);
+  assert.equal(stats.totalRejected, 1);
+
+  // Verify live /v1/runtime/footprint endpoint exposes tuned HTTP & slab stats
+  const srv = await startTestServer({
+    rateLimiter: limiter,
+    keepAliveTimeoutMs: 15_000,
+    maxConnections: 1_024
+  });
+  try {
+    const resp = await fetch(`${srv.baseUrl}/v1/runtime/footprint`);
+    assert.equal(resp.status, 200);
+    const body = await resp.json();
+    assert.equal(body.httpTuning.keepAliveTimeoutMs, 15_000);
+    assert.equal(body.httpTuning.maxConnections, 1_024);
+    assert.equal(body.rateLimiter.implementation, "typed-array-ring-slab");
+    assert.equal(body.rateLimiter.metadataBytesPerSlot, 16);
+    assert.ok(body.memory.rssBytes > 0);
+    assert.ok(body.peakConnections >= 1);
+  } finally {
+    await srv.close();
+  }
+});
+
+
+test("SlabSlidingWindowRateLimiter wraps ring slots, evicts LRU keys under pressure, and powers /v1/runtime/footprint", async () => {
+  const { SlabSlidingWindowRateLimiter } = await import("../lib/slabRingLimiter.mjs");
+
+  const limiter = new SlabSlidingWindowRateLimiter({
+    maxRequests: 3,
+    windowMs: 1_000,
+    maxTrackedKeys: 2
+  });
+
+  // Ring buffer fill and reject at capacity
+  assert.equal(limiter.consume("dev_a", 100).allowed, true);
+  assert.equal(limiter.consume("dev_a", 200).allowed, true);
+  assert.equal(limiter.consume("dev_a", 300).allowed, true);
+  const rejected = limiter.consume("dev_a", 400);
+  assert.equal(rejected.allowed, false);
+  assert.ok(rejected.retryAfterSeconds >= 1);
+
+  // Advance clock past first timestamp (100) so circular ring head advances & wraps cleanly
+  assert.equal(limiter.consume("dev_a", 1_150).allowed, true);
+  assert.equal(limiter.remaining("dev_a", 1_150), 0);
+
+  // Fill second slot, then add third key to trigger bounded LRU eviction without growing slab
+  assert.equal(limiter.consume("dev_b", 1_160).allowed, true);
+  assert.equal(limiter.consume("dev_c", 1_170).allowed, true);
+
+  const stats = limiter.stats();
+  assert.equal(stats.implementation, "typed-array-ring-slab");
+  assert.equal(stats.metadataBytesPerSlot, 16);
+  assert.equal(stats.trackedKeys, 2);
+  assert.equal(stats.allocatedRings, 2);
+  assert.ok(stats.totalEvicted >= 1);
+  assert.equal(stats.totalRejected, 1);
+
+  // Verify live /v1/runtime/footprint endpoint exposes tuned HTTP & slab stats
+  const srv = await startTestServer({
+    rateLimiter: limiter,
+    keepAliveTimeoutMs: 15_000,
+    maxConnections: 1_024
+  });
+  try {
+    const resp = await fetch(`${srv.baseUrl}/v1/runtime/footprint`);
+    assert.equal(resp.status, 200);
+    const body = await resp.json();
+    assert.equal(body.httpTuning.keepAliveTimeoutMs, 15_000);
+    assert.equal(body.httpTuning.maxConnections, 1_024);
+    assert.equal(body.rateLimiter.implementation, "typed-array-ring-slab");
+    assert.equal(body.rateLimiter.metadataBytesPerSlot, 16);
+    assert.ok(body.memory.rssBytes > 0);
+    assert.ok(body.peakConnections >= 1);
+  } finally {
+    await srv.close();
+  }
+});
+

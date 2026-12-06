@@ -178,7 +178,47 @@ paths:
                   storageBackend: { type: string, enum: [firestore-rest, in-memory] }
                   rtdnAuthMode: { type: string, enum: [google-oidc-jwt, static-bearer, unconfigured] }
                   strictKeyRegistration: { type: boolean }
+                  activeConnections: { type: integer }
                   speedTestEdgeRouting: { type: string }
+  /v1/runtime/footprint:
+    get:
+      summary: Non-PII runtime memory, HTTP socket tuning, and slab rate-limiter footprint
+      responses:
+        "200":
+          description: Runtime footprint metrics returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  region: { type: string }
+                  storageBackend: { type: string, enum: [firestore-rest, in-memory] }
+                  rtdnAuthMode: { type: string, enum: [google-oidc-jwt, static-bearer, unconfigured] }
+                  activeConnections: { type: integer }
+                  peakConnections: { type: integer }
+                  memory:
+                    type: object
+                    properties:
+                      rssBytes: { type: integer }
+                      heapUsedBytes: { type: integer }
+                      heapTotalBytes: { type: integer }
+                      externalBytes: { type: integer }
+                  httpTuning:
+                    type: object
+                    properties:
+                      keepAliveTimeoutMs: { type: integer }
+                      headersTimeoutMs: { type: integer }
+                      requestTimeoutMs: { type: integer }
+                      maxRequestsPerSocket: { type: integer }
+                      maxConnections: { type: integer }
+                  rateLimiter:
+                    type: object
+                    properties:
+                      implementation: { type: string }
+                      trackedKeys: { type: integer }
+                      maxTrackedKeys: { type: integer }
+                      metadataBytesPerSlot: { type: integer }
+                      slabAllocatedBytes: { type: integer }
   /v1/quota/status:
     get:
       summary: Query remaining sliding-window quota for a device key

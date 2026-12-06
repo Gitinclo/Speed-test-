@@ -1,0 +1,24 @@
+[package]
+name = "pulsenet-edge-rust"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Optional single-core high-density PulseNet speed-test edge payload server and IPv6 AnyIP / smoltcp / AF_XDP blueprint."
+
+[dependencies]
+# Default build intentionally uses Rust stdlib only so `cargo test` and
+# non-blocking socket mode build offline with zero third-party crates.
+# Optional userspace TCP/IP stack for bare-metal AF_XDP deployments:
+smoltcp = { version = "0.12", optional = true, default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "proto-ipv6", "socket-tcp"] }
+
+[features]
+default = []
+# Enable when targeting dedicated Linux bare-metal NICs with AF_XDP + smoltcp.
+kernel-bypass = ["dep:smoltcp"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -21,8 +21,9 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 | Background WorkManager checks & safeguards | **Implemented** | `ScheduledSpeedWorker.kt`, `NetworkMonitorWorker.kt`, `SubscriptionExpirationWorker.kt` with Wi-Fi-only, battery-not-low, charging, and monthly data-cap guards. |
 | Privacy redaction & native exports (PNG, JSON, CSV, Signed ISP PDF) | **Implemented** | Default-on SSID hashing (`SSID#...`) & IP/email scrubbing via `PiiRedactor.kt` across all `FileProvider` exports; HMAC-SHA256 digest in ISP PDF via `TelemetryIntegritySigner.kt`. |
 | Subscription guardrails & Play Billing 7.1.1 | **Implemented (On-Device + Control Plane)** | 9-state lifecycle machine (`SubscriptionModels.kt`), monotonic ordering, idempotency deduplication, minor-unit integer pricing, append-only Room `billing_audit_ledger`, `BuildConfig.DEBUG`-only local preview isolation, 64-hex server signature validation on Android, plus Cloud Run `/v1/billing/rtdn` (Google OIDC `RS256` JWT + Play `packageName`/SKU/`messageId` checks) & `/v1/billing/verify`. |
-| Cloud Control Plane (`asia-south1`), Firestore Persistence, IaC, CD & Spend Kill-Switch | **Implemented (Client + Deployable GCP Kit)** | Hardened HTTPS-only Android sync client (`CloudControlPlaneClient.kt`), zero-dependency Cloud Run API (`cloud/control-plane/`) with fail-closed production startup, `FirestoreRestControlPlaneStore` multi-replica persistence (keys, atomic replay nonces, telemetry, entitlements), Google Pub/Sub OIDC verification (`oidc.mjs`), structured Cloud Logging (`logger.mjs`), pinned Alpine Dockerfile + `.dockerignore`, OpenAPI 3.1 contract (`docs/openapi.yaml`), Terraform IaC (`infra/terraform/`), `.github/workflows/cloud-cd.yml`, and Firestore-backed `stopBilling` kill-switch (`cloud/spend-killswitch/`). |
-| Live remote GCP deployment, Play Console linking & physical lab calibration | **External Ops (`docs/`)** | Ready-to-deploy Terraform IaC, CD workflows, and runbooks are in-repo; live GCP billing/Secret Manager population, Play Console RTDN onboarding, pre-Play package rename, and physical `iperf3`/`gfxinfo` tests execute outside the repo. |
+| Cloud Control Plane (`asia-south1`), Firestore Persistence, IaC, CD & Spend Kill-Switch | **Implemented (Client + Deployable GCP Kit)** | Hardened HTTPS-only Android sync client (`CloudControlPlaneClient.kt`), zero-dependency Cloud Run API (`cloud/control-plane/`) with typed-array ring-slab rate limiting (`slabRingLimiter.mjs`), tuned HTTP keep-alive/socket caps, `/v1/runtime/footprint`, fail-closed production startup, `FirestoreRestControlPlaneStore` multi-replica persistence, Google Pub/Sub OIDC verification (`oidc.mjs`), structured Cloud Logging (`logger.mjs`), pinned Alpine Dockerfile + `.dockerignore`, OpenAPI 3.1 contract (`docs/openapi.yaml`), Terraform IaC (`infra/terraform/`), `.github/workflows/cloud-cd.yml`, and Firestore-backed `stopBilling` kill-switch (`cloud/spend-killswitch/`). |
+| High-Density Single-Core Edge Lab & Rust `IPv6 AnyIP` / `AF_XDP` Module | **Implemented (Android Lab + Optional Rust Crate)** | Interactive **Kernel vs. Userspace Socket Lab** (10K–16M endpoints, 65,535 IPv4 port ceiling vs. IPv6 AnyIP `/64`) and live **Multi-Connection Concurrency Sweep** (1–32 parallel HTTPS streams, P50/P99 latency, socket reuse %, heap delta) inside Android Diagnostics; optional zero-dependency Rust edge server (`cloud/edge-rust/`) with 16-byte `ConnSlot` slabs, rotating payload slabs, and Linux `AF_XDP`/`IPv6 AnyIP` setup script; India Cloud Run vs. bare-metal cost blueprint (`docs/HIGH_DENSITY_EDGE_AND_COST_BLUEPRINT.md`). |
+| Live remote GCP deployment, Play Console linking & physical lab calibration | **External Ops (`docs/`)** | Ready-to-deploy Terraform IaC, CD workflows, Rust bare-metal setup scripts, and runbooks are in-repo; live GCP billing/Secret Manager population, Play Console RTDN onboarding, pre-Play package rename, `cargo test` on a Rust toolchain, and physical `iperf3`/`gfxinfo` tests execute outside the repo. |
 
 ---
 
@@ -49,14 +50,22 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │   │   ├── .dockerignore                           # Excludes tests, docs, local env files, and dev artifacts from container image
 │   │   ├── .env.example                            # Control-plane env var template (Secret Manager placeholders only)
 │   │   ├── package.json                            # Node >=20.0.0 engine pin (zero external npm dependencies)
-│   │   ├── server.mjs                              # Fail-closed HTTP routes: /healthz, /v1/quota/status, /v1/devices/register, signed GET/POST /v1/sync/telemetry, /v1/billing/verify, /v1/billing/rtdn
+│   │   ├── server.mjs                              # Fail-closed HTTP routes: /healthz, /v1/runtime/footprint, /v1/quota/status, /v1/devices/register, signed GET/POST /v1/sync/telemetry, /v1/billing/verify, /v1/billing/rtdn
 │   │   ├── lib/
 │   │   │   ├── firestoreStore.mjs                  # Zero-dependency Firestore REST v1 store (keys, atomic replay nonces, telemetry, RTDN dedup, entitlements)
 │   │   │   ├── logger.mjs                          # Structured Cloud Logging JSON logger with secret/PII scrubbing
 │   │   │   ├── oidc.mjs                            # Zero-dependency Google Pub/Sub Push RS256 OIDC JWT verifier with JWKS caching
-│   │   │   ├── security.mjs                        # Strict registered-key HMAC verification, bounded sliding-window rate limiter, SSRF URL check, PII redaction
+│   │   │   ├── security.mjs                        # Strict registered-key HMAC verification, SSRF URL check, PII redaction, and slab rate-limiter wrapper
+│   │   │   ├── slabRingLimiter.mjs                 # Zero-GC typed-array ring-buffer slab rate limiter (16B metadata/slot, LRU eviction)
 │   │   │   └── store.mjs                           # In-memory store implementation & shared schema/SKU/redaction constants
-│   │   └── test/control-plane.test.mjs             # Node tests (fail-closed startup, RS256 OIDC, multi-replica Firestore, HMAC, rate limits, SSRF)
+│   │   └── test/control-plane.test.mjs             # Node tests (fail-closed startup, RS256 OIDC, multi-replica Firestore, slab limiter, /v1/runtime/footprint, HMAC, SSRF)
+│   ├── edge-rust/                                  # Optional standalone single-core Rust speed-test edge server & IPv6 AnyIP / AF_XDP blueprint
+│   │   ├── Cargo.toml                              # Zero-dependency default crate with optional `kernel-bypass` (`smoltcp`) feature
+│   │   ├── README.md                               # Build & deployment guide for optional bare-metal edge PoPs
+│   │   ├── src/
+│   │   │   ├── lib.rs                              # 16-byte ConnSlot slab table, RotatingPayloadSlab, Ipv6AnyIpRange, HTTP/1.1 speed-test parser & unit tests
+│   │   │   └── main.rs                             # Runnable single-core edge server exposing /ping, /download, /upload, and /metrics
+│   │   └── scripts/setup-ipv6-anyip-afxdp.sh       # Dry-run-by-default Linux IPv6 AnyIP, sysctl, ethtool & AF_XDP host tuning script
 │   └── spend-killswitch/                           # Zero-dependency GCP Pub/Sub stopBilling kill-switch
 │       ├── index.mjs                               # Cloud Run Function (2nd gen) entrypoint with GCP Metadata OAuth token provider
 │       ├── package.json                            # Node >=20.0.0 engine pin (zero external npm dependencies)
@@ -115,8 +124,9 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       │       │   ├── cloud/
 │       │       │   │   └── CloudControlPlaneModels.kt      # 3 India tax profiles, GST/RBI ₹15,000 estimator, sync & billing DTOs
 │       │       │   ├── diagnostics/
-│       │       │   │   ├── DiagnosticsModels.kt            # Diagnostic result models
-│       │       │   │   └── BottleneckAnalyzer.kt           # Bottleneck & SLA grading logic
+│       │       │   │   ├── DiagnosticsModels.kt                    # Diagnostic result models
+│       │       │   │   ├── BottleneckAnalyzer.kt                   # Bottleneck & SLA grading logic
+│       │       │   │   └── SocketEfficiencyAndConcurrencyModels.kt # 10K-16M socket/RAM model & concurrency sweep analyzer
 │       │       │   ├── math/
 │       │       │   │   └── SpeedMath.kt                    # Decimal Mbps, warm-up trimming, bufferbloat, percentiles
 │       │       │   ├── model/
@@ -130,7 +140,7 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       │       │       └── SubscriptionModels.kt           # 9-state machine, minor-unit pricing, proration & SLA analyzer
 │       │       ├── ui/
 │       │       │   ├── PulseNetApp.kt                      # Adaptive NavigationBar / NavigationRail + NavHost
-│       │       │   ├── components/                         # SpeedometerGauge, RealtimeBandwidthChart, GuardrailStatusPanel, CloudControlPlanePanel
+│       │       │   ├── components/                         # SpeedometerGauge, RealtimeBandwidthChart, GuardrailStatusPanel, CloudControlPlanePanel, SocketEfficiencyAndConcurrencyLab
 │       │       │   ├── navigation/                         # @Serializable PulseNetRoute definitions
 │       │       │   ├── screens/                            # TestDashboardScreen, DiagnosticsScreen, HistoryScreen, SettingsScreen, SubscriptionPaywallScreen
 │       │       │   ├── theme/                              # Material 3 dark telemetry theme
@@ -140,10 +150,11 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       │           ├── NetworkMonitorWorker.kt             # Periodic 15m Wi-Fi health probes
 │       │           ├── ScheduledSpeedWorker.kt             # Periodic Pro speed checks with monthly byte cap
 │       │           └── SubscriptionExpirationWorker.kt     # Periodic entitlement expiration & offline-grace sweeper
-│       └── test/java/com/example/                          # 13 JVM & Robolectric test suites (80 tests: math, engine, UI, guardrails, cloud sync/GST, Room v1->v6)
+│       └── test/java/com/example/                          # 14 JVM & Robolectric test suites (84 tests: math, engine, UI, socket lab, guardrails, cloud sync/GST, Room v1->v6)
 ├── docs/
 │   ├── openapi.yaml                                        # OpenAPI 3.1.0 contract for Cloud Control Plane API
 │   ├── CLOUD_BILLING_INDIA_RUNBOOK.md                      # Step-by-step GCP India (asia-south1), 3-profile GST & RBI 2026 e-mandate setup guide
+│   ├── HIGH_DENSITY_EDGE_AND_COST_BLUEPRINT.md             # India Cloud Run vs. bare-metal Rust IPv6 AnyIP / AF_XDP scaling & INR cost blueprint
 │   └── INCIDENT_RESPONSE_RUNBOOK.md                        # Cloud Run rollback, secret rotation, kill-switch recovery, RTDN recovery & pre-Play rename checklist
 ├── gradle/libs.versions.toml                               # Centralized Gradle Version Catalog
 ├── build.gradle.kts                                        # Root Gradle build script
@@ -192,8 +203,8 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 | --- | --- | --- |
 | Check zero Kotlin `!!` force-unwraps | `grep -rn '!!' app/src/main/java --exclude-dir=build \|\| echo "ZERO_FORCE_UNWRAPS"` | Same |
 | Syntax-check Cloud Control Plane & Kill-Switch | `node --check cloud/control-plane/server.mjs cloud/control-plane/lib/*.mjs cloud/spend-killswitch/index.mjs cloud/spend-killswitch/lib/*.mjs` | Same |
-| Run all 13 Cloud tests with coverage report | `node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs` | Same |
-| Run all 80 Android JVM & Robolectric tests (incl. Room `v1→v6` migrations) | `./gradlew :app:testDebugUnitTest --console=plain` | `gradle :app:testDebugUnitTest --console=plain` |
+| Run all 14 Cloud tests with coverage report | `node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs` | Same |
+| Run all 84 Android JVM & Robolectric tests (incl. Room `v1→v6` migrations & Socket Lab) | `./gradlew :app:testDebugUnitTest --console=plain` | `gradle :app:testDebugUnitTest --console=plain` |
 | Run Android Lint (Debug) | `./gradlew :app:lintDebug --console=plain` | `gradle :app:lintDebug --console=plain` |
 | Compile Debug & Release Kotlin | `./gradlew :app:compileDebugKotlin :app:compileReleaseKotlin --console=plain` | `gradle :app:compileDebugKotlin :app:compileReleaseKotlin --console=plain` |
 | Verify R8 Release Shrinking & ProGuard rules | `./gradlew :app:minifyReleaseWithR8 --console=plain` | `gradle :app:minifyReleaseWithR8 --console=plain` |

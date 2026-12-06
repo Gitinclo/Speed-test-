@@ -1,6 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
-import java.io.File
 
 plugins {
   alias(libs.plugins.android.application)
@@ -175,40 +174,6 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
-}
-
-val verifyReleaseSigningEnv by tasks.registering {
-  group = "verification"
-  description = "Validates release keystore and signing environment variables before assembling signed release artifacts."
-  val defaultKeystorePath = rootProject.layout.projectDirectory.file("my-upload-key.jks").asFile.absolutePath
-  val keystorePathProvider = providers.environmentVariable("KEYSTORE_PATH")
-  val storePasswordProvider = providers.environmentVariable("STORE_PASSWORD")
-  val keyPasswordProvider = providers.environmentVariable("KEY_PASSWORD")
-  doLast {
-    val missing = mutableListOf<String>()
-    val keystorePath = keystorePathProvider.orNull?.takeIf { it.isNotBlank() } ?: defaultKeystorePath
-    if (!File(keystorePath).exists()) {
-      missing.add("KEYSTORE_PATH (keystore not found at $keystorePath)")
-    }
-    if (storePasswordProvider.orNull.isNullOrBlank()) {
-      missing.add("STORE_PASSWORD")
-    }
-    if (keyPasswordProvider.orNull.isNullOrBlank()) {
-      missing.add("KEY_PASSWORD")
-    }
-    if (missing.isNotEmpty()) {
-      throw GradleException(
-        "Signed release build blocked — missing required signing configuration: ${missing.joinToString(", ")}. " +
-          "Supply KEYSTORE_PATH, STORE_PASSWORD, and KEY_PASSWORD via CI secrets."
-      )
-    }
-  }
-}
-
-tasks.configureEach {
-  if (name == "assembleRelease" || name == "bundleRelease") {
-    dependsOn(verifyReleaseSigningEnv)
-  }
 }
 
 val verifyReleaseSigningEnv by tasks.registering {

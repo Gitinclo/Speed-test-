@@ -303,4 +303,14 @@
     <string name="cloud_intra_state_label" formatted="false">Intra-State Bill-To Match (9% CGST + 9% SGST)</string>
     <string name="cloud_inter_state_label" formatted="false">Inter-State Supply (18% IGST)</string>
     <string name="cloud_slider_egress_fmt">Simulated Speed-Test Volume: %1$d GB / mo</string>
+
+    <!-- Socket Efficiency Lab & Multi-Connection Concurrency Benchmark -->
+    <string name="diag_socket_lab_title">Kernel vs. Userspace Socket Lab</string>
+    <string name="diag_socket_lab_subtitle">Compare per-connection RAM and IPv4 port limits across OS processes, Linux epoll, PulseNet Node slabs, and Rust smoltcp + AF_XDP.</string>
+    <string name="diag_socket_lab_target_label">TARGET CONCURRENT CONNECTIONS / SERVERS</string>
+    <string name="diag_socket_lab_ram_label">SINGLE-CORE SERVER RAM BUDGET</string>
+    <string name="diag_socket_lab_ipv4_ceiling_fmt">IPv4 16-bit port limit (65,535) exceeded at %1$s endpoints — needs ≥%2$d IPv4 addresses or 1 locally routed IPv6 AnyIP /64 prefix.</string>
+    <string name="diag_concurrency_title">Multi-Connection Concurrency Sweep</string>
+    <string name="diag_concurrency_idle">Runs bounded 1–32 parallel HTTPS streams against your validated edge endpoint to measure req/s, P50/P99 latency, HTTP socket reuse, and heap delta.</string>
+    <string name="action_run_sweep">Run Sweep</string>
 </resources>

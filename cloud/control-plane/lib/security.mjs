@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import net from "node:net";
+import { SlabSlidingWindowRateLimiter } from "./slabRingLimiter.mjs";
+import { SlabSlidingWindowRateLimiter } from "./slabRingLimiter.mjs";
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
@@ -98,53 +100,12 @@ function isRestrictedIpv6(ip) {
 }
 
 /**
- * Sliding-window per-device rate limiter mirroring PulseNet's client-side quota guardrails.
+ * Sliding-window per-device rate limiter backed by pre-allocated typed-array
+ * ring slabs (16B metadata/slot, zero per-request Array allocations).
  */
-export class SlidingWindowRateLimiter {
-  constructor({ maxRequests = 120, windowMs = 86_400_000, maxTrackedKeys = 50_000 } = {}) {
-    this.maxRequests = maxRequests;
-    this.windowMs = windowMs;
-    this.maxTrackedKeys = maxTrackedKeys;
-    this.buckets = new Map();
-  }
-
-  consume(key, nowMs = Date.now()) {
-    const cutoff = nowMs - this.windowMs;
-    const prev = this.buckets.get(key) ?? [];
-    const active = prev.filter((ts) => ts > cutoff);
-    if (active.length >= this.maxRequests) {
-      const oldest = active[0];
-      const retryAfterSeconds = Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000));
-      this.buckets.set(key, active);
-      return {
-        allowed: false,
-        remaining: 0,
-        retryAfterSeconds
-      };
-    }
-    active.push(nowMs);
-    this.buckets.set(key, active);
-    if (this.buckets.size > this.maxTrackedKeys) {
-      for (const [bucketKey, timestamps] of this.buckets.entries()) {
-        const recent = timestamps.filter((ts) => ts > cutoff);
-        if (recent.length === 0) {
-          this.buckets.delete(bucketKey);
-        } else {
-          this.buckets.set(bucketKey, recent);
-        }
-      }
-    }
-    return {
-      allowed: true,
-      remaining: Math.max(0, this.maxRequests - active.length),
-      retryAfterSeconds: 0
-    };
-  }
-
-  remaining(key, nowMs = Date.now()) {
-    const cutoff = nowMs - this.windowMs;
-    const active = (this.buckets.get(key) ?? []).filter((ts) => ts > cutoff);
-    return Math.max(0, this.maxRequests - active.length);
+export class SlidingWindowRateLimiter extends SlabSlidingWindowRateLimiter {
+  constructor(options = {}) {
+    super(options);
   }
 }
 

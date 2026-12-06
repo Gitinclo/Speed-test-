@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.diagnostics.BottleneckVerdict
+import com.example.domain.diagnostics.ConcurrencySweepPreset
 import com.example.domain.diagnostics.DiagnosticModuleState
 import com.example.domain.diagnostics.DualStackNatResult
 import com.example.domain.diagnostics.LanWanDiagnosticResult
@@ -55,7 +56,9 @@ import com.example.domain.diagnostics.MultiRegionPathResult
 import com.example.domain.diagnostics.NatClassification
 import com.example.domain.diagnostics.RegionLatencyProbe
 import com.example.domain.diagnostics.StackPreference
+import com.example.ui.components.ConcurrencyBenchmarkCard
 import com.example.ui.components.ProFeatureLockOverlay
+import com.example.ui.components.SocketEfficiencyLabCard
 import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
@@ -80,6 +83,10 @@ fun DiagnosticsScreen(
     onRunMultiRegion: () -> Unit,
     hasProAccess: Boolean = true,
     onUnlockPro: () -> Unit = {},
+    onSelectSocketLabConnections: (Long) -> Unit = {},
+    onSelectSocketLabRamGb: (Int) -> Unit = {},
+    onSelectConcurrencyPreset: (ConcurrencySweepPreset) -> Unit = {},
+    onRunConcurrencyBenchmark: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -207,6 +214,38 @@ fun DiagnosticsScreen(
                     tag = "diag_multi_region_pro_lock"
                 )
             }
+
+            // Module 4: Multi-Connection Concurrency Benchmark (Live Network Sweep)
+            ConcurrencyBenchmarkCard(
+                selectedPreset = uiState.selectedConcurrencyPreset,
+                state = uiState.concurrencyBenchmark,
+                partialTiers = uiState.partialConcurrencyTiers,
+                onSelectPreset = onSelectConcurrencyPreset,
+                onRun = onRunConcurrencyBenchmark
+            )
+
+            // Module 5: Kernel vs. Userspace Socket Efficiency & 16M-Server Memory Lab
+            SocketEfficiencyLabCard(
+                report = uiState.socketLabReport,
+                onSelectTargetConnections = onSelectSocketLabConnections,
+                onSelectRamBudget = onSelectSocketLabRamGb
+            )
+
+            // Module 4: Multi-Connection Concurrency Benchmark (Live Network Sweep)
+            ConcurrencyBenchmarkCard(
+                selectedPreset = uiState.selectedConcurrencyPreset,
+                state = uiState.concurrencyBenchmark,
+                partialTiers = uiState.partialConcurrencyTiers,
+                onSelectPreset = onSelectConcurrencyPreset,
+                onRun = onRunConcurrencyBenchmark
+            )
+
+            // Module 5: Kernel vs. Userspace Socket Efficiency & 16M-Server Memory Lab
+            SocketEfficiencyLabCard(
+                report = uiState.socketLabReport,
+                onSelectTargetConnections = onSelectSocketLabConnections,
+                onSelectRamBudget = onSelectSocketLabRamGb
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
         }
