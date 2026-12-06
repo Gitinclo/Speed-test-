@@ -31,11 +31,5 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        runCatching {
-            (application as? PulseNetApplication)?.container?.memoryAndStorageOptimizer?.onTrimMemory(level)
-        }
-    }
+    // Process-wide ComponentCallbacks2 trim events are handled once in PulseNetApplication.onTrimMemory.
 }

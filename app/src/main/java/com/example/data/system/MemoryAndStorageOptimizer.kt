@@ -15,6 +15,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -39,6 +41,7 @@ class MemoryAndStorageOptimizer(
 ) {
     private val appContext = context.applicationContext
     private val maintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val maintenanceMutex = Mutex()
 
     private val trimEventsCount = AtomicInteger(0)
     private val lastTrimLabel = AtomicReference("No trim yet")
@@ -46,7 +49,7 @@ class MemoryAndStorageOptimizer(
     private val lastReclaimedBytes = AtomicLong(0L)
 
     /**
-     * Handles [ComponentCallbacks2.onTrimMemory] from Application or MainActivity.
+     * Handles [ComponentCallbacks2.onTrimMemory] from Application.
      * Evicts idle network socket pools immediately on UI_HIDDEN or higher memory pressure,
      * and dispatches asynchronous ROM cache pruning & WAL truncation on Dispatchers.IO.
      */
@@ -69,9 +72,7 @@ class MemoryAndStorageOptimizer(
                     val dbResult = compactRoomDatabase()
                     val totalReclaimed = cacheResult.reclaimedBytes + dbResult.reclaimedBytes
                     lastCompactedAtMillis.set(System.currentTimeMillis())
-                    if (totalReclaimed > 0L) {
-                        lastReclaimedBytes.set(totalReclaimed)
-                    }
+                    lastReclaimedBytes.set(totalReclaimed)
                 }
             }
         }
@@ -204,34 +205,36 @@ class MemoryAndStorageOptimizer(
     suspend fun compactRoomDatabase(
         maxHealthLogs: Int = PlayMemoryPolicyEvaluator.DEFAULT_HEALTH_LOG_RETENTION_COUNT
     ): DbCompactionResult = withContext(Dispatchers.IO) {
-        val dbFile = appContext.getDatabasePath(DATABASE_NAME)
-        val walFile = File("${dbFile.path}-wal")
-        val walBefore = walFile.takeIf { it.exists() }?.length() ?: 0L
-        val dbBefore = dbFile.takeIf { it.exists() }?.length() ?: 0L
+        maintenanceMutex.withLock {
+            val dbFile = appContext.getDatabasePath(DATABASE_NAME)
+            val walFile = File("${dbFile.path}-wal")
+            val walBefore = walFile.takeIf { it.exists() }?.length() ?: 0L
+            val dbBefore = dbFile.takeIf { it.exists() }?.length() ?: 0L
 
-        val db = databaseProvider()
-        val prunedLogs = runCatching {
-            db.networkHealthDao().pruneExceedingLimit(maxHealthLogs.coerceAtLeast(50))
-        }.getOrDefault(0)
+            val db = databaseProvider()
+            val prunedLogs = runCatching {
+                db.networkHealthDao().pruneExceedingLimit(maxHealthLogs.coerceAtLeast(50))
+            }.getOrDefault(0)
 
-        runCatching {
-            val sqlite = db.openHelper.writableDatabase
-            sqlite.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor ->
-                cursor.moveToFirst()
+            runCatching {
+                val sqlite = db.openHelper.writableDatabase
+                sqlite.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor ->
+                    cursor.moveToFirst()
+                }
+                sqlite.execSQL("PRAGMA optimize")
             }
-            sqlite.execSQL("PRAGMA optimize")
+
+            val walAfter = walFile.takeIf { it.exists() }?.length() ?: 0L
+            val dbAfter = dbFile.takeIf { it.exists() }?.length() ?: 0L
+            val reclaimed = ((walBefore + dbBefore) - (walAfter + dbAfter)).coerceAtLeast(0L)
+
+            DbCompactionResult(
+                prunedHealthLogs = prunedLogs,
+                walBytesBefore = walBefore,
+                walBytesAfter = walAfter,
+                reclaimedBytes = reclaimed
+            )
         }
-
-        val walAfter = walFile.takeIf { it.exists() }?.length() ?: 0L
-        val dbAfter = dbFile.takeIf { it.exists() }?.length() ?: 0L
-        val reclaimed = ((walBefore + dbBefore) - (walAfter + dbAfter)).coerceAtLeast(0L)
-
-        DbCompactionResult(
-            prunedHealthLogs = prunedLogs,
-            walBytesBefore = walBefore,
-            walBytesAfter = walAfter,
-            reclaimedBytes = reclaimed
-        )
     }
 
     companion object {

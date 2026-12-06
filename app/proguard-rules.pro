@@ -42,8 +42,9 @@
 }
 -keep class com.example.worker.** { *; }
 
-# Google Play Billing Library
--keep class com.android.billingclient.api.** { *; }
+# Google Play Billing Library (keep only manifest-instantiated proxy activities; library ships consumer rules)
+-keep class com.android.billingclient.api.ProxyBillingActivity { *; }
+-keep class com.android.billingclient.api.ProxyBillingActivityV2 { *; }
 -dontwarn com.android.billingclient.api.**
 
 # OkHttp / Okio optional JVM platform classes (Conscrypt, BouncyCastle, OpenJSSE)
