@@ -2,6 +2,8 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import com.example.data.ai.AiCopilotRepository
+import com.example.data.ai.FirebaseAiCopilotRepository
 import com.example.data.cloud.CloudControlPlaneClient
 import com.example.data.cloud.CloudSyncPreferencesRepository
 import com.example.data.cloud.pulseNetCloudSyncDataStore
@@ -76,6 +78,15 @@ class AppContainer(context: Context) {
             speedTestEngine = speedTestEngine,
             powerRuntimeInspector = devicePowerRuntimeInspector
         )
+    }
+    val aiCopilotRepository: AiCopilotRepository by lazy {
+        FirebaseAiCopilotRepository()
+    }
+    val googleAuthManager: com.example.data.firebase.GoogleAuthProviderContract by lazy {
+        com.example.data.firebase.GoogleAuthManager()
+    }
+    val pdfVaultRepository: com.example.data.firebase.PdfVaultRepository by lazy {
+        com.example.data.firebase.FirestorePdfVaultRepository(appContext)
     }
     val isForegroundTestRunning = AtomicBoolean(false)
 }

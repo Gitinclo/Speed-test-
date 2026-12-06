@@ -27,8 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -121,6 +123,7 @@ fun TestDashboardScreen(
     onUpdateExtendedProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
     onUpdateProProfile: ((ServerRegion, TestMode, Int, Boolean, HttpProtocolPreference, Boolean) -> Unit)? = null,
     onNavigateToDiagnostics: (() -> Unit)? = null,
+    onAiAnalyzeRecord: ((SpeedTestRecord) -> Unit)? = null,
     entitlement: EntitlementState = EntitlementState(),
     onOpenPaywall: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -380,6 +383,35 @@ fun TestDashboardScreen(
                             onClick = { shareTargetRecord = shareableRecord },
                             modifier = Modifier.widthIn(max = 420.dp)
                         )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ExportPdfSummaryActionButton(
+                            onClick = {
+                                scope.launch {
+                                    val result = IspEvidencePdfExporter.shareSingleRunPdf(
+                                        context = context,
+                                        record = shareableRecord,
+                                        serverRegion = settings.serverRegion,
+                                        testMode = settings.testMode,
+                                        promisedDownloadMbps = settings.ispPromisedDownloadMbps,
+                                        slaThresholdPercent = settings.slaAlertThresholdPercent,
+                                        redactSensitiveFields = settings.redactSensitiveExports
+                                    )
+                                    result.onFailure { err ->
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.error_share_failed, err.message ?: "error")
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.widthIn(max = 420.dp)
+                        )
+                        if (onAiAnalyzeRecord != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            AiAnalyzeSummaryActionButton(
+                                onClick = { onAiAnalyzeRecord(shareableRecord) },
+                                modifier = Modifier.widthIn(max = 420.dp)
+                            )
+                        }
                     }
                 }
 
@@ -588,6 +620,33 @@ fun TestDashboardScreen(
                             ShareSummaryActionButton(
                                 onClick = { shareTargetRecord = shareableRecord }
                             )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            ExportPdfSummaryActionButton(
+                                onClick = {
+                                    scope.launch {
+                                        val result = IspEvidencePdfExporter.shareSingleRunPdf(
+                                            context = context,
+                                            record = shareableRecord,
+                                            serverRegion = settings.serverRegion,
+                                            testMode = settings.testMode,
+                                            promisedDownloadMbps = settings.ispPromisedDownloadMbps,
+                                            slaThresholdPercent = settings.slaAlertThresholdPercent,
+                                            redactSensitiveFields = settings.redactSensitiveExports
+                                        )
+                                        result.onFailure { err ->
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(R.string.error_share_failed, err.message ?: "error")
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                            if (onAiAnalyzeRecord != null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                AiAnalyzeSummaryActionButton(
+                                    onClick = { onAiAnalyzeRecord(shareableRecord) }
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(12.dp))
                     }
@@ -778,29 +837,25 @@ fun TestDashboardScreen(
             },
             onSharePdf = {
                 shareTargetRecord = null
-                if (!entitlement.canUse(ProFeature.PDF_EVIDENCE_REPORT)) {
-                    onOpenPaywall()
-                } else {
-                    scope.launch {
-                        val result = IspEvidencePdfExporter.shareSingleRunPdf(
-                            context = context,
-                            record = recordToShare,
-                            serverRegion = settings.serverRegion,
-                            testMode = settings.testMode,
-                            promisedDownloadMbps = settings.ispPromisedDownloadMbps,
-                            slaThresholdPercent = settings.slaAlertThresholdPercent,
-                            redactSensitiveFields = settings.redactSensitiveExports
+                scope.launch {
+                    val result = IspEvidencePdfExporter.shareSingleRunPdf(
+                        context = context,
+                        record = recordToShare,
+                        serverRegion = settings.serverRegion,
+                        testMode = settings.testMode,
+                        promisedDownloadMbps = settings.ispPromisedDownloadMbps,
+                        slaThresholdPercent = settings.slaAlertThresholdPercent,
+                        redactSensitiveFields = settings.redactSensitiveExports
+                    )
+                    result.onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.error_share_failed, err.message ?: "error")
                         )
-                        result.onFailure { err ->
-                            snackbarHostState.showSnackbar(
-                                context.getString(R.string.error_share_failed, err.message ?: "error")
-                            )
-                        }
                     }
                 }
             },
             isCsvLocked = !entitlement.canUse(ProFeature.CSV_EXPORT),
-            isPdfLocked = !entitlement.canUse(ProFeature.PDF_EVIDENCE_REPORT)
+            isPdfLocked = false
         )
     }
 }
@@ -893,6 +948,62 @@ private fun ShareSummaryActionButton(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = stringResource(R.string.action_share_summary),
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
+}
+
+@Composable
+private fun ExportPdfSummaryActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .minimumInteractiveComponentSize()
+            .testTag("dashboard_export_pdf_button")
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.PictureAsPdf,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.action_export_pdf_direct),
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
+}
+
+@Composable
+private fun AiAnalyzeSummaryActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = SignalEmerald),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .minimumInteractiveComponentSize()
+            .testTag("dashboard_ai_analyze_button")
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.AutoAwesome,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.action_ai_analyze_result),
             style = MaterialTheme.typography.titleMedium
         )
     }

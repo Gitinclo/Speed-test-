@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "PdfEvidenceReport": {
+      "title": "PdfEvidenceReport",
+      "description": "Signed PDF evidence report and speed-test SLA audit metadata stored in the user's private cloud vault.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the report owner."
+        },
+        "reportTitle": {
+          "type": "string",
+          "description": "Human-readable PDF report title."
+        },
+        "reportCategory": {
+          "type": "string",
+          "enum": ["SINGLE_RUN", "HISTORY_EVIDENCE", "AI_COPILOT_AUDIT"],
+          "description": "Category of the exported PDF evidence report."
+        },
+        "downloadMbps": {
+          "type": "number",
+          "description": "Measured download throughput in decimal Mbps."
+        },
+        "uploadMbps": {
+          "type": "number",
+          "description": "Measured upload throughput in decimal Mbps."
+        },
+        "latencyMs": {
+          "type": "number",
+          "description": "Measured idle RTT latency in milliseconds."
+        },
+        "healthGrade": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "F", "N/A"],
+          "description": "Overall network health or SLA grade."
+        },
+        "summaryMarkdown": {
+          "type": "string",
+          "description": "Redacted diagnostic summary and ISP ticket payload embedded in the PDF."
+        },
+        "integrityHmacHex": {
+          "type": "string",
+          "description": "64-character HMAC-SHA256 hex digest of the PDF evidence payload."
+        },
+        "redactedMode": {
+          "type": "boolean",
+          "description": "Whether PII redaction (SSID/IP/ASN scrubbing) was active when generating the report."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the PDF report record was created."
+        }
+      },
+      "required": [
+        "userId",
+        "reportTitle",
+        "reportCategory",
+        "downloadMbps",
+        "uploadMbps",
+        "latencyMs",
+        "healthGrade",
+        "summaryMarkdown",
+        "integrityHmacHex",
+        "redactedMode",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/pdf_reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/PdfEvidenceReport"
+      },
+      "description": "User-isolated cloud vault storing signed PDF evidence report metadata and re-exportable SLA summaries."
+    }
+  }
+}

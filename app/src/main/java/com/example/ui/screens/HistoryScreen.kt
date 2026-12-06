@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FileDownload
@@ -43,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -103,6 +105,8 @@ fun HistoryScreen(
     onNavigateToTest: () -> Unit,
     onRunHealthCheck: () -> Unit = {},
     onOpenPaywall: () -> Unit = {},
+    onAiAnalyzeRecord: ((SpeedTestRecord) -> Unit)? = null,
+    onAiDraftIspTicket: ((SpeedTestRecord) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
@@ -262,7 +266,8 @@ fun HistoryScreen(
                                 record = record,
                                 speedUnit = uiState.speedUnit,
                                 unitStr = unitStr,
-                                onClick = { selectedRecord = record }
+                                onClick = { selectedRecord = record },
+                                onAiAnalyze = onAiAnalyzeRecord?.let { handler -> { handler(record) } }
                             )
                         }
                         if (uiState.hiddenByFreeCapCount > 0) {
@@ -295,7 +300,9 @@ fun HistoryScreen(
                                 onDelete = {
                                     onDeleteRecord(activeDetail.id)
                                     selectedRecord = null
-                                }
+                                },
+                                onAiAnalyze = onAiAnalyzeRecord?.let { handler -> { handler(activeDetail) } },
+                                onAiDraftTicket = onAiDraftIspTicket?.let { handler -> { handler(activeDetail) } }
                             )
                         }
                     }
@@ -313,7 +320,8 @@ fun HistoryScreen(
                             record = record,
                             speedUnit = uiState.speedUnit,
                             unitStr = unitStr,
-                            onClick = { selectedRecord = record }
+                            onClick = { selectedRecord = record },
+                            onAiAnalyze = onAiAnalyzeRecord?.let { handler -> { handler(record) } }
                         )
                     }
                     if (uiState.hiddenByFreeCapCount > 0) {
@@ -356,6 +364,18 @@ fun HistoryScreen(
                     onDelete = {
                         onDeleteRecord(sheetRecord.id)
                         selectedRecord = null
+                    },
+                    onAiAnalyze = onAiAnalyzeRecord?.let { handler ->
+                        {
+                            selectedRecord = null
+                            handler(sheetRecord)
+                        }
+                    },
+                    onAiDraftTicket = onAiDraftIspTicket?.let { handler ->
+                        {
+                            selectedRecord = null
+                            handler(sheetRecord)
+                        }
                     }
                 )
             }
@@ -413,24 +433,20 @@ fun HistoryScreen(
             },
             onSharePdf = {
                 shareTargetRecord = null
-                if (!uiState.hasProAccess) {
-                    onOpenPaywall()
-                } else {
-                    scope.launch {
-                        IspEvidencePdfExporter.shareSingleRunPdf(
-                            context = context,
-                            record = recordToShare,
-                            serverRegion = uiState.serverRegion,
-                            testMode = uiState.testMode,
-                            promisedDownloadMbps = uiState.ispPromisedDownloadMbps,
-                            slaThresholdPercent = uiState.slaAlertThresholdPercent,
-                            redactSensitiveFields = uiState.redactSensitiveExports
-                        )
-                    }
+                scope.launch {
+                    IspEvidencePdfExporter.shareSingleRunPdf(
+                        context = context,
+                        record = recordToShare,
+                        serverRegion = uiState.serverRegion,
+                        testMode = uiState.testMode,
+                        promisedDownloadMbps = uiState.ispPromisedDownloadMbps,
+                        slaThresholdPercent = uiState.slaAlertThresholdPercent,
+                        redactSensitiveFields = uiState.redactSensitiveExports
+                    )
                 }
             },
             isCsvLocked = !uiState.hasProAccess,
-            isPdfLocked = !uiState.hasProAccess
+            isPdfLocked = false
         )
     }
 
@@ -575,7 +591,8 @@ private fun HistoryRecordCard(
     record: SpeedTestRecord,
     speedUnit: SpeedUnit,
     unitStr: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onAiAnalyze: (() -> Unit)? = null
 ) {
     val down = SpeedMath.formatSpeedForUnit(record.downloadMbps, speedUnit)
     val up = SpeedMath.formatSpeedForUnit(record.uploadMbps, speedUnit)
@@ -716,6 +733,31 @@ private fun HistoryRecordCard(
                     color = SlateMuted
                 )
             }
+            if (onAiAnalyze != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(SignalEmerald.copy(alpha = 0.14f))
+                        .border(1.dp, SignalEmerald.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .clickable(onClick = onAiAnalyze)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("history_ai_analyze_${record.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = stringResource(R.string.cd_ai_analyze_record),
+                        tint = SignalEmerald,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.action_ai_analyze_short),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SignalEmerald
+                    )
+                }
+            }
         }
     }
 }
@@ -726,7 +768,9 @@ private fun RecordDetailContent(
     speedUnit: SpeedUnit,
     unitStr: String,
     onShare: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onAiAnalyze: (() -> Unit)? = null,
+    onAiDraftTicket: (() -> Unit)? = null
 ) {
     val down = String.format(
         Locale.US,
@@ -820,6 +864,46 @@ private fun RecordDetailContent(
         DetailRow("Streams / Window", "${record.parallelStreams} $protoLabel • ${record.durationSeconds}s")
         DetailRow("Data Consumed", if (record.cappedByDataLimit) "$mbUsed MB (Capped)" else "$mbUsed MB")
         DetailRow("Trigger", if (record.isBackgroundCheck) "24/7 Scheduled Monitor" else "Manual Run")
+        if (onAiAnalyze != null || onAiDraftTicket != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (onAiAnalyze != null) {
+                    OutlinedButton(
+                        onClick = onAiAnalyze,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SignalEmerald),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("detail_ai_analyze_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.action_ai_analyze_short))
+                    }
+                }
+                if (onAiDraftTicket != null) {
+                    OutlinedButton(
+                        onClick = onAiDraftTicket,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("detail_ai_ticket_button")
+                    ) {
+                        Text(text = stringResource(R.string.action_ai_draft_ticket_short))
+                    }
+                }
+            }
+        }
     }
 }
 

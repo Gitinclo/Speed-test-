@@ -586,6 +586,372 @@ object IspEvidencePdfExporter {
         )
     }
 
+    fun writeAiCopilotPdfFile(
+        context: Context,
+        reportTitle: String,
+        reportCategory: String,
+        downloadMbps: Double,
+        uploadMbps: Double,
+        latencyMs: Double,
+        healthGrade: String,
+        summaryMarkdown: String,
+        redactedMode: Boolean = true,
+        signer: TelemetryIntegritySigner = TelemetryIntegritySigner.forContext(context)
+    ): Pair<File, SignedReportDigest> {
+        val canonicalPayload = buildString {
+            append("v1|cat=$reportCategory|title=$reportTitle|grade=$healthGrade|")
+            append(String.format(Locale.US, "dl=%.2f|ul=%.2f|rtt=%.2f|", downloadMbps, uploadMbps, latencyMs))
+            append("redacted=$redactedMode|body=${summaryMarkdown.take(3500)}")
+        }
+        val digest = signer.signCanonicalPayload(canonicalPayload)
+        val dir = File(context.cacheDir, SHARE_SUBDIR).apply { mkdirs() }
+        val file = File(dir, "pulsenet_ai_audit_${System.currentTimeMillis()}.pdf")
+        renderAiCopilotPdfToFile(
+            file = file,
+            reportTitle = reportTitle,
+            reportCategory = reportCategory,
+            downloadMbps = downloadMbps,
+            uploadMbps = uploadMbps,
+            latencyMs = latencyMs,
+            healthGrade = healthGrade,
+            summaryMarkdown = summaryMarkdown,
+            redactedMode = redactedMode,
+            integrityDigest = digest
+        )
+        return file to digest
+    }
+
+    suspend fun shareAiCopilotPdf(
+        context: Context,
+        reportTitle: String,
+        reportCategory: String,
+        downloadMbps: Double,
+        uploadMbps: Double,
+        latencyMs: Double,
+        healthGrade: String,
+        summaryMarkdown: String,
+        redactedMode: Boolean = true
+    ): Result<SignedReportDigest> = runCatching {
+        enforceExportRateLimit(context, "PDF_AI_COPILOT_EXPORT")
+        val (file, digest) = withContext(Dispatchers.IO) {
+            writeAiCopilotPdfFile(
+                context = context,
+                reportTitle = reportTitle,
+                reportCategory = reportCategory,
+                downloadMbps = downloadMbps,
+                uploadMbps = uploadMbps,
+                latencyMs = latencyMs,
+                healthGrade = healthGrade,
+                summaryMarkdown = summaryMarkdown,
+                redactedMode = redactedMode
+            )
+        }
+        launchPdfShare(
+            context = context,
+            file = file,
+            subject = reportTitle,
+            body = "$reportTitle • Grade $healthGrade (${String.format(Locale.US, "%.1f", downloadMbps)} Mbps down / ${String.format(Locale.US, "%.1f", uploadMbps)} Mbps up / ${String.format(Locale.US, "%.1f", latencyMs)} ms RTT)."
+        )
+        digest
+    }
+
+    private fun renderAiCopilotPdfToFile(
+        file: File,
+        reportTitle: String,
+        reportCategory: String,
+        downloadMbps: Double,
+        uploadMbps: Double,
+        latencyMs: Double,
+        healthGrade: String,
+        summaryMarkdown: String,
+        redactedMode: Boolean,
+        integrityDigest: SignedReportDigest
+    ) {
+        val nativeSucceeded = runCatching {
+            val doc = PdfDocument()
+            try {
+                val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
+                val page = doc.startPage(pageInfo)
+                drawAiCopilotPage(
+                    canvas = page.canvas,
+                    reportTitle = reportTitle,
+                    reportCategory = reportCategory,
+                    downloadMbps = downloadMbps,
+                    uploadMbps = uploadMbps,
+                    latencyMs = latencyMs,
+                    healthGrade = healthGrade,
+                    summaryMarkdown = summaryMarkdown,
+                    redactedMode = redactedMode,
+                    integrityDigest = integrityDigest
+                )
+                doc.finishPage(page)
+
+                FileOutputStream(file).use { out ->
+                    doc.writeTo(out)
+                }
+            } finally {
+                runCatching { doc.close() }
+            }
+        }.isSuccess
+
+        if (!nativeSucceeded || !file.exists() || file.length() == 0L) {
+            writeAiFallbackPdf14(
+                file = file,
+                reportTitle = reportTitle,
+                reportCategory = reportCategory,
+                downloadMbps = downloadMbps,
+                uploadMbps = uploadMbps,
+                latencyMs = latencyMs,
+                healthGrade = healthGrade,
+                summaryMarkdown = summaryMarkdown,
+                redactedMode = redactedMode,
+                integrityDigest = integrityDigest
+            )
+        }
+    }
+
+    private fun drawAiCopilotPage(
+        canvas: Canvas,
+        reportTitle: String,
+        reportCategory: String,
+        downloadMbps: Double,
+        uploadMbps: Double,
+        latencyMs: Double,
+        healthGrade: String,
+        summaryMarkdown: String,
+        redactedMode: Boolean,
+        integrityDigest: SignedReportDigest
+    ) {
+        val headerBg = 0xFF0A101F.toInt()
+        val cyan = 0xFF00B8D4.toInt()
+        val emerald = 0xFF059669.toInt()
+        val coral = 0xFFDC2626.toInt()
+        val inkDark = 0xFF0F172A.toInt()
+        val mutedText = 0xFF475569.toInt()
+        val cardFill = 0xFFF8FAFC.toInt()
+        val borderGray = 0xFFCBD5E1.toInt()
+        val white = 0xFFFFFFFF.toInt()
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = white }
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgPaint)
+
+        val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = headerBg }
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 86f, bannerPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = white
+            textSize = 15f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = cyan
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        }
+        val dateStamp = SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).format(Date())
+        val redactionBadge = if (redactedMode) "PII REDACTED (SSID/IP SCRUBBED)" else "STANDARD EXPORT"
+        canvas.drawText(reportTitle.take(64), MARGIN, 34f, titlePaint)
+        canvas.drawText("Category: $reportCategory • $redactionBadge", MARGIN, 54f, subPaint)
+        canvas.drawText("Generated by PulseNet AI Copilot & Cloud Vault  |  $dateStamp", MARGIN, 71f, subPaint)
+
+        var y = 110f
+        val boxW = (PAGE_WIDTH - MARGIN * 2 - 24f) / 4f
+        val boxH = 58f
+        val gradeColor = if (healthGrade in listOf("A", "B")) emerald else coral
+
+        drawKpiBox(
+            canvas = canvas,
+            rect = RectF(MARGIN, y, MARGIN + boxW, y + boxH),
+            label = "HEALTH GRADE",
+            value = "Grade $healthGrade",
+            detail = reportCategory,
+            accent = gradeColor,
+            bg = cardFill,
+            border = borderGray,
+            ink = inkDark,
+            muted = mutedText
+        )
+        drawKpiBox(
+            canvas = canvas,
+            rect = RectF(MARGIN + (boxW + 8f) * 1, y, MARGIN + (boxW + 8f) * 1 + boxW, y + boxH),
+            label = "DOWNLOAD",
+            value = String.format(Locale.US, "%.1f Mbps", downloadMbps),
+            detail = "Decimal 10^6 bps",
+            accent = cyan,
+            bg = cardFill,
+            border = borderGray,
+            ink = inkDark,
+            muted = mutedText
+        )
+        drawKpiBox(
+            canvas = canvas,
+            rect = RectF(MARGIN + (boxW + 8f) * 2, y, MARGIN + (boxW + 8f) * 2 + boxW, y + boxH),
+            label = "UPLOAD",
+            value = String.format(Locale.US, "%.1f Mbps", uploadMbps),
+            detail = "Zero-Alloc Slab",
+            accent = emerald,
+            bg = cardFill,
+            border = borderGray,
+            ink = inkDark,
+            muted = mutedText
+        )
+        drawKpiBox(
+            canvas = canvas,
+            rect = RectF(MARGIN + (boxW + 8f) * 3, y, MARGIN + (boxW + 8f) * 3 + boxW, y + boxH),
+            label = "IDLE LATENCY",
+            value = String.format(Locale.US, "%.1f ms", latencyMs),
+            detail = "Monotonic RTT",
+            accent = cyan,
+            bg = cardFill,
+            border = borderGray,
+            ink = inkDark,
+            muted = mutedText
+        )
+
+        y += boxH + 24f
+
+        val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkDark
+            textSize = 11.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText("AI Network Diagnostic Analysis & ISP SLA Evidence Summary", MARGIN, y, sectionPaint)
+        y += 16f
+
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkDark
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        }
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderGray
+            strokeWidth = 0.8f
+        }
+        canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
+        y += 14f
+
+        val wrappedLines = wrapReportLines(summaryMarkdown, maxCharsPerLine = 84)
+        wrappedLines.take(36).forEach { line ->
+            if (y <= PAGE_HEIGHT - 64f) {
+                canvas.drawText(line, MARGIN, y, bodyPaint)
+                y += 14f
+            }
+        }
+
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedText
+            textSize = 8f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        }
+        canvas.drawLine(MARGIN, PAGE_HEIGHT - 48f, PAGE_WIDTH - MARGIN, PAGE_HEIGHT - 48f, linePaint)
+        canvas.drawText(
+            "INTEGRITY SEAL (${integrityDigest.algorithm}): ${integrityDigest.shortSeal}  |  KEY ${integrityDigest.keyFingerprint}",
+            MARGIN,
+            PAGE_HEIGHT - 33f,
+            footerPaint
+        )
+        canvas.drawText(
+            "HMAC-SHA256: ${integrityDigest.hmacSignatureHex}  •  PulseNet Signed Evidence",
+            MARGIN,
+            PAGE_HEIGHT - 19f,
+            footerPaint
+        )
+    }
+
+    private fun writeAiFallbackPdf14(
+        file: File,
+        reportTitle: String,
+        reportCategory: String,
+        downloadMbps: Double,
+        uploadMbps: Double,
+        latencyMs: Double,
+        healthGrade: String,
+        summaryMarkdown: String,
+        redactedMode: Boolean,
+        integrityDigest: SignedReportDigest
+    ) {
+        val dateStamp = SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).format(Date())
+        val lines = buildList {
+            add(reportTitle)
+            add("Category: $reportCategory | Grade: $healthGrade | Redacted: $redactedMode | $dateStamp")
+            add(
+                String.format(
+                    Locale.US,
+                    "Download: %.1f Mbps | Upload: %.1f Mbps | Latency: %.1f ms",
+                    downloadMbps,
+                    uploadMbps,
+                    latencyMs
+                )
+            )
+            add("------------------------------------------------------------")
+            addAll(wrapReportLines(summaryMarkdown, maxCharsPerLine = 78).take(34))
+            add("------------------------------------------------------------")
+            add("INTEGRITY SEAL (${integrityDigest.algorithm}): ${integrityDigest.shortSeal}")
+            add("HMAC-SHA256: ${integrityDigest.hmacSignatureHex}")
+            add("PAYLOAD SHA-256: ${integrityDigest.canonicalPayloadSha256}")
+        }
+
+        val streamContent = buildString {
+            append("BT\n/F1 10 Tf\n36 800 Td\n14 TL\n")
+            lines.forEachIndexed { idx, raw ->
+                val safe = raw
+                    .replace("\\", "\\\\")
+                    .replace("(", "\\(")
+                    .replace(")", "\\)")
+                    .replace("—", "-")
+                    .replace("–", "-")
+                    .replace("•", "|")
+                if (idx == 0) append("($safe) Tj\n") else append("T* ($safe) Tj\n")
+            }
+            append("ET\n")
+        }
+        val streamBytes = streamContent.toByteArray(Charsets.US_ASCII)
+
+        val objects = listOf(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+            "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+            "5 0 obj\n<< /Length ${streamBytes.size} >>\nstream\n$streamContent\nendstream\nendobj\n"
+        )
+
+        val pdf = StringBuilder("%PDF-1.4\n")
+        val offsets = mutableListOf(0)
+        objects.forEach { obj ->
+            offsets.add(pdf.length)
+            pdf.append(obj)
+        }
+        val xrefPos = pdf.length
+        pdf.append("xref\n0 ${objects.size + 1}\n")
+        pdf.append("0000000000 65535 f \n")
+        offsets.drop(1).forEach { off ->
+            pdf.append(String.format(Locale.US, "%010d 00000 n \n", off))
+        }
+        pdf.append("trailer\n<< /Size ${objects.size + 1} /Root 1 0 R >>\nstartxref\n$xrefPos\n%%EOF\n")
+        file.writeText(pdf.toString(), Charsets.US_ASCII)
+    }
+
+    private fun wrapReportLines(text: String, maxCharsPerLine: Int): List<String> {
+        val result = mutableListOf<String>()
+        text.lines().forEach { rawLine ->
+            val cleaned = rawLine.trimEnd()
+            if (cleaned.isEmpty()) {
+                result.add("")
+            } else {
+                var remaining = cleaned
+                while (remaining.length > maxCharsPerLine) {
+                    val splitAt = remaining.lastIndexOf(' ', maxCharsPerLine).takeIf { it > 20 } ?: maxCharsPerLine
+                    result.add(remaining.substring(0, splitAt).trimEnd())
+                    remaining = remaining.substring(splitAt).trimStart()
+                }
+                if (remaining.isNotEmpty()) {
+                    result.add(remaining)
+                }
+            }
+        }
+        return result
+    }
+
     private suspend fun enforceExportRateLimit(context: Context, eventType: String) {
         val app = context.applicationContext as? PulseNetApplication ?: return
         when (val decision = app.container.guardrailQuotaRepository.tryConsumeExportQuota()) {

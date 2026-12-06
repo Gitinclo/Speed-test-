@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Troubleshoot
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
@@ -46,6 +48,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.AppContainer
 import com.example.R
 import com.example.ui.navigation.PulseNetRoute
+import com.example.ui.screens.AiCopilotScreen
 import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.SettingsScreen
@@ -57,6 +60,7 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SurfaceBase
+import com.example.ui.viewmodel.AiCopilotViewModel
 import com.example.ui.viewmodel.CloudSyncViewModel
 import com.example.ui.viewmodel.DiagnosticsViewModel
 import com.example.ui.viewmodel.HistoryViewModel
@@ -134,6 +138,16 @@ fun PulseNetApp(
         )
     )
 
+    val aiCopilotViewModel: AiCopilotViewModel = viewModel(
+        factory = AiCopilotViewModel.factory(
+            aiRepository = appContainer.aiCopilotRepository,
+            historyRepository = appContainer.historyRepository,
+            settingsRepository = appContainer.settingsRepository,
+            googleAuthManager = appContainer.googleAuthManager,
+            pdfVaultRepository = appContainer.pdfVaultRepository
+        )
+    )
+
     val entitlement by subscriptionViewModel.entitlement.collectAsStateWithLifecycle()
     val guardrailHealth by subscriptionViewModel.guardrailHealth.collectAsStateWithLifecycle()
     val auditLedger by subscriptionViewModel.auditLedger.collectAsStateWithLifecycle()
@@ -154,6 +168,13 @@ fun PulseNetApp(
                 selectedIcon = Icons.Rounded.Troubleshoot,
                 unselectedIcon = Icons.Outlined.Troubleshoot,
                 testTag = "nav_tab_diagnostics"
+            ),
+            NavDestinationItem(
+                route = PulseNetRoute.Copilot,
+                labelRes = R.string.nav_copilot,
+                selectedIcon = Icons.Rounded.AutoAwesome,
+                unselectedIcon = Icons.Outlined.AutoAwesome,
+                testTag = "nav_tab_copilot"
             ),
             NavDestinationItem(
                 route = PulseNetRoute.History,
@@ -317,6 +338,14 @@ fun PulseNetApp(
                                 )
                             },
                             onNavigateToDiagnostics = { navigateToTab(PulseNetRoute.Diagnostics) },
+                            onAiAnalyzeRecord = { record ->
+                                aiCopilotViewModel.inspectSpeedTestRecord(
+                                    record = record,
+                                    sourceLabel = "Test Dashboard Summary",
+                                    autoRunAdvisor = true
+                                )
+                                navigateToTab(PulseNetRoute.Copilot)
+                            },
                             entitlement = entitlement,
                             onOpenPaywall = openPaywall
                         )
@@ -341,7 +370,45 @@ fun PulseNetApp(
                             onSelectPqcTarget = diagnosticsViewModel::selectPqcScanTarget,
                             onRunTlsPqcAudit = diagnosticsViewModel::runTlsPqcAudit,
                             onSelectProtocolTarget = diagnosticsViewModel::selectProtocolSuiteTarget,
-                            onRunProtocolSuiteAudit = diagnosticsViewModel::runProtocolBurstPrivacyAudit
+                            onRunProtocolSuiteAudit = diagnosticsViewModel::runProtocolBurstPrivacyAudit,
+                            onAiAnalyzeDiagnostics = {
+                                aiCopilotViewModel.inspectDiagnostics(
+                                    diagState = diagState,
+                                    autoRunAdvisor = true
+                                )
+                                navigateToTab(PulseNetRoute.Copilot)
+                            }
+                        )
+                    }
+
+                    composable<PulseNetRoute.Copilot> {
+                        val copilotState by aiCopilotViewModel.uiState.collectAsStateWithLifecycle()
+
+                        AiCopilotScreen(
+                            uiState = copilotState,
+                            snackbarHostState = snackbarHostState,
+                            onSelectMode = aiCopilotViewModel::selectMode,
+                            onRunAdvisor = aiCopilotViewModel::runAdvisorAnalysis,
+                            onSendChat = aiCopilotViewModel::sendChatMessage,
+                            onResetChat = aiCopilotViewModel::resetChat,
+                            onSelectTicketTone = aiCopilotViewModel::selectTicketTone,
+                            onUpdateTicketNotes = aiCopilotViewModel::updateTicketExtraNotes,
+                            onGenerateTicket = aiCopilotViewModel::generateIspTicket,
+                            onSelectVisionImage = aiCopilotViewModel::selectVisionImage,
+                            onUpdateVisionPrompt = aiCopilotViewModel::updateVisionPrompt,
+                            onAnalyzePhoto = aiCopilotViewModel::analyzeSelectedPhoto,
+                            onTrySilentSignIn = aiCopilotViewModel::trySilentGoogleSignIn,
+                            onSignInWithGoogle = aiCopilotViewModel::signInWithGoogle,
+                            onSignOutGoogle = aiCopilotViewModel::signOutGoogle,
+                            onExportPdfNow = { ctx ->
+                                aiCopilotViewModel.exportAndOptionallySaveCurrentPdf(
+                                    context = ctx,
+                                    saveToCloudVault = copilotState.vaultUser != null
+                                )
+                            },
+                            onSaveReportToVault = aiCopilotViewModel::saveCurrentReportToCloudVaultOnly,
+                            onReExportCloudReportPdf = aiCopilotViewModel::reExportCloudReportAsPdf,
+                            onDeleteCloudReport = aiCopilotViewModel::deleteCloudReport
                         )
                     }
 
@@ -355,7 +422,22 @@ fun PulseNetApp(
                             onClearAll = historyViewModel::clearAll,
                             onNavigateToTest = { navigateToTab(PulseNetRoute.Test) },
                             onRunHealthCheck = historyViewModel::runHealthCheckNow,
-                            onOpenPaywall = openPaywall
+                            onOpenPaywall = openPaywall,
+                            onAiAnalyzeRecord = { record ->
+                                aiCopilotViewModel.inspectSpeedTestRecord(
+                                    record = record,
+                                    sourceLabel = "History Record",
+                                    autoRunAdvisor = true
+                                )
+                                navigateToTab(PulseNetRoute.Copilot)
+                            },
+                            onAiDraftIspTicket = { record ->
+                                aiCopilotViewModel.openTicketDrafterForRecord(
+                                    record = record,
+                                    sourceLabel = "History Record"
+                                )
+                                navigateToTab(PulseNetRoute.Copilot)
+                            }
                         )
                     }
 

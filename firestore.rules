@@ -1,0 +1,66 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper Functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPdfEvidenceReport(data, userId) {
+      let requiredFields = [
+        'userId',
+        'reportTitle',
+        'reportCategory',
+        'downloadMbps',
+        'uploadMbps',
+        'latencyMs',
+        'healthGrade',
+        'summaryMarkdown',
+        'integrityHmacHex',
+        'redactedMode',
+        'createdAt'
+      ];
+      return data.keys().hasAll(requiredFields) &&
+             data.keys().hasOnly(requiredFields) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.reportTitle is string && data.reportTitle.size() >= 1 && data.reportTitle.size() <= 160 &&
+             data.reportCategory is string && data.reportCategory in ['SINGLE_RUN', 'HISTORY_EVIDENCE', 'AI_COPILOT_AUDIT'] &&
+             data.downloadMbps is number && data.downloadMbps >= 0 && data.downloadMbps <= 100000 &&
+             data.uploadMbps is number && data.uploadMbps >= 0 && data.uploadMbps <= 100000 &&
+             data.latencyMs is number && data.latencyMs >= 0 && data.latencyMs <= 60000 &&
+             data.healthGrade is string && data.healthGrade in ['A', 'B', 'C', 'D', 'F', 'N/A'] &&
+             data.summaryMarkdown is string && data.summaryMarkdown.size() >= 1 && data.summaryMarkdown.size() <= 4000 &&
+             data.integrityHmacHex is string && data.integrityHmacHex.size() == 64 &&
+             data.redactedMode is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // User-isolated PDF Evidence Cloud Vault
+    match /users/{userId}/pdf_reports/{reportId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(reportId) &&
+                       isValidPdfEvidenceReport(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(reportId) &&
+                       isValidPdfEvidenceReport(request.resource.data, userId) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.integrityHmacHex == resource.data.integrityHmacHex;
+      allow delete: if isOwner(userId);
+    }
+  }
+}

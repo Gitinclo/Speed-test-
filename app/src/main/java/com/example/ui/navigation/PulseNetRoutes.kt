@@ -11,6 +11,9 @@ sealed interface PulseNetRoute {
     data object Diagnostics : PulseNetRoute
 
     @Serializable
+    data object Copilot : PulseNetRoute
+
+    @Serializable
     data object History : PulseNetRoute
 
     @Serializable

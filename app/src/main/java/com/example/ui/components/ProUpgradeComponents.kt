@@ -304,22 +304,22 @@ fun IspSlaComplianceCard(
                 )
             }
             OutlinedButton(
-                onClick = if (hasProAccess) onExportPdf else onUnlockPro,
+                onClick = onExportPdf,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("history_export_pdf_button")
             ) {
                 Icon(
-                    imageVector = if (hasProAccess) Icons.Rounded.PictureAsPdf else Icons.Rounded.Lock,
+                    imageVector = Icons.Rounded.PictureAsPdf,
                     contentDescription = null,
-                    tint = if (hasProAccess) ElectricCyan else AmberPulse,
+                    tint = ElectricCyan,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = stringResource(R.string.action_export_isp_pdf),
-                    color = if (hasProAccess) ElectricCyan else AmberPulse
+                    color = ElectricCyan
                 )
             }
         }

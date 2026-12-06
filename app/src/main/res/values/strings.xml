@@ -4,6 +4,7 @@
     <!-- Navigation -->
     <string name="nav_test">Test</string>
     <string name="nav_diagnostics">Diagnostics</string>
+    <string name="nav_copilot">Copilot</string>
     <string name="nav_history">History</string>
     <string name="nav_settings">Settings</string>
 
@@ -337,4 +338,67 @@
     <string name="diag_protocol_suite_icon_cd">Protocol and burst network quality audit</string>
     <string name="diag_protocol_suite_idle">Measures cold DNS/TCP/TLS/TTFB handshake timing, System DNS vs. DoH, HTTP/3 Alt-Svc readiness, 12-probe burst packet loss, VPN/Private DNS posture, and adaptive battery guardrails.</string>
     <string name="diag_protocol_recommendations_title">Optimization &amp; Privacy Insights (%1$d)</string>
+
+    <!-- Gemini AI Network Copilot -->
+    <string name="copilot_title">AI Network Copilot</string>
+    <string name="copilot_subtitle">Powered by Gemini via Firebase AI Logic. Diagnose bottlenecks, troubleshoot Wi-Fi, draft ISP SLA tickets, and inspect router photos.</string>
+    <string name="copilot_privacy_active">Privacy Guard Active: SSIDs &amp; IP addresses are automatically redacted before sending.</string>
+    <string name="copilot_privacy_active_count_fmt">Privacy Guard Active: %1$d sensitive item(s) (SSID / IPs) automatically redacted.</string>
+    <string name="copilot_context_empty">Run a speed test or diagnostics probe, or ask any Wi-Fi &amp; router question below.</string>
+    <string name="cd_copilot_privacy_shield">Privacy redaction guard active</string>
+    <string name="copilot_advisor_title">AI Network Diagnostics &amp; Advisor</string>
+    <string name="copilot_advisor_desc">Generates a structured health grade, primary bottleneck verdict, and prioritized fix checklist from your redacted telemetry.</string>
+    <string name="copilot_action_analyze">Analyze Network with Gemini</string>
+    <string name="copilot_action_reanalyze">Re-Run AI Analysis</string>
+    <string name="copilot_advisor_idle_hint">Tap above to evaluate download/upload throughput, bufferbloat, latency, and diagnostics.</string>
+    <string name="copilot_advisor_loading">Analyzing redacted telemetry with Gemini…</string>
+    <string name="copilot_action_ask_followup">Ask Follow-Up in Chat</string>
+    <string name="copilot_chat_title">Interactive Wi-Fi &amp; Router Chat</string>
+    <string name="copilot_chat_desc">Multi-turn troubleshooting grounded in your latest redacted speed test and diagnostic telemetry.</string>
+    <string name="copilot_chat_starters_label">Quick Troubleshooting Prompts</string>
+    <string name="copilot_chat_input_hint">Ask about Wi-Fi channels, ping spikes, QoS…</string>
+    <string name="cd_copilot_send_chat">Send message to Gemini</string>
+    <string name="cd_copilot_reset_chat">Reset conversation</string>
+    <string name="copilot_ticket_title">ISP Support &amp; SLA Ticket Drafter</string>
+    <string name="copilot_ticket_desc">Creates a ready-to-send complaint or Tier-2 handoff citing your measured speeds, latency, and SLA shortfall.</string>
+    <string name="copilot_ticket_notes_label">Additional Notes (Optional — auto-redacted)</string>
+    <string name="copilot_ticket_notes_hint">e.g. Drops every evening at 8 PM after modem reboot</string>
+    <string name="copilot_action_generate_ticket">Draft ISP Support Ticket</string>
+    <string name="copilot_ticket_idle_hint">Select a tone and generate a copy- or share-ready ISP escalation message.</string>
+    <string name="copilot_ticket_loading">Drafting evidence-backed ISP ticket…</string>
+    <string name="copilot_action_copy_ticket">Copy</string>
+    <string name="copilot_action_share_ticket">Share</string>
+    <string name="copilot_ticket_copied">ISP ticket copied to clipboard.</string>
+    <string name="copilot_vision_title">Router &amp; Screenshot Vision Analyzer</string>
+    <string name="copilot_vision_desc">Pick a photo of your router LED panel or a speed-test screenshot using Android Photo Picker (zero storage permission required).</string>
+    <string name="copilot_action_pick_photo">Pick Router Photo or Screenshot</string>
+    <string name="copilot_action_change_photo">Change Selected Photo</string>
+    <string name="copilot_vision_prompt_label">What should Gemini inspect?</string>
+    <string name="copilot_action_analyze_photo">Analyze Photo with Gemini</string>
+    <string name="copilot_vision_idle_hint">Select an image above to diagnose blinking modem lights, cabling, or speed screenshots.</string>
+    <string name="copilot_vision_loading">Inspecting photo with Gemini Vision…</string>
+    <string name="cd_copilot_selected_photo">Selected router or speed-test photo preview</string>
+    <string name="copilot_action_retry">Retry</string>
+    <string name="action_ai_analyze_result">AI Analyze Summary</string>
+    <string name="action_ai_analyze_short">AI Analyze</string>
+    <string name="action_ai_draft_ticket_short">ISP Ticket</string>
+    <string name="cd_ai_analyze_record">Analyze this speed test with Gemini AI</string>
+    <string name="diag_ai_copilot_title">AI Diagnostics Copilot</string>
+    <string name="diag_ai_copilot_desc">Send your redacted LAN/WAN, dual-stack, TLS PQC, and burst packet-loss findings to Gemini for root-cause fixes.</string>
+    <string name="diag_ai_copilot_action">Analyze Diagnostics with AI</string>
+
+    <!-- Direct PDF Export & Firebase PDF Evidence Cloud Vault -->
+    <string name="action_export_pdf_direct">Export Signed PDF Report</string>
+    <string name="action_export_pdf_short">Export PDF</string>
+    <string name="copilot_action_save_vault">Save PDF to Cloud Vault</string>
+    <string name="pdf_vault_title">Firebase PDF Evidence Cloud Vault</string>
+    <string name="pdf_vault_subtitle">Sign in with Google via Jetpack Credential Manager to sync signed PDF evidence reports to Firestore and re-export them across devices.</string>
+    <string name="pdf_vault_signin_google">Sign In with Google</string>
+    <string name="pdf_vault_signout">Sign Out</string>
+    <string name="pdf_vault_save_current">Export &amp; Save Current Report to Cloud Vault</string>
+    <string name="pdf_vault_empty">No PDF evidence reports saved to your cloud vault yet. Export or save a report above to sync it to Firestore.</string>
+    <string name="pdf_vault_saved_toast">PDF Evidence Report signed and synced to your Firebase Cloud Vault.</string>
+    <string name="pdf_vault_deleted_toast">Removed PDF report from Cloud Vault.</string>
+    <string name="cd_delete_cloud_pdf">Delete PDF report from cloud vault</string>
 </resources>
+

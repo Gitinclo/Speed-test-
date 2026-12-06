@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -95,6 +96,7 @@ fun DiagnosticsScreen(
     onRunTlsPqcAudit: () -> Unit = {},
     onSelectProtocolTarget: (ProtocolSuiteTarget) -> Unit = {},
     onRunProtocolSuiteAudit: () -> Unit = {},
+    onAiAnalyzeDiagnostics: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -186,6 +188,10 @@ fun DiagnosticsScreen(
                 }
             }
 
+            if (onAiAnalyzeDiagnostics != null) {
+                DiagnosticsAiCopilotCard(onAnalyze = onAiAnalyzeDiagnostics)
+            }
+
             // Module 1: LAN vs WAN Bottleneck Isolation (Always Free!)
             LanWanDiagnosticCard(
                 state = uiState.lanWan,
@@ -256,6 +262,65 @@ fun DiagnosticsScreen(
             )
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsAiCopilotCard(
+    onAnalyze: () -> Unit
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(CardElevated)
+            .border(1.dp, SignalEmerald.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            .padding(16.dp)
+            .testTag("diag_ai_copilot_card")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = SignalEmerald,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.diag_ai_copilot_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = InkPrimary
+            )
+        }
+        Text(
+            text = stringResource(R.string.diag_ai_copilot_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = SlateMuted
+        )
+        OutlinedButton(
+            onClick = onAnalyze,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = SignalEmerald),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("diag_ai_analyze_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.diag_ai_copilot_action),
+                style = MaterialTheme.typography.titleMedium
+            )
         }
     }
 }
