@@ -135,4 +135,27 @@ describe('PulseNet Firestore Security Rules — PDF Evidence Cloud Vault', () =>
       })
     );
   });
+
+  test('allows authenticated owner to list and bulk-delete all their PDF reports while denying cross-user collection access', async () => {
+    const aliceDb = testEnv.authenticatedContext('alice_uid').firestore();
+    const bobDb = testEnv.authenticatedContext('bob_uid').firestore();
+    const aliceCol = aliceDb.collection('users/alice_uid/pdf_reports');
+
+    await assertSucceeds(aliceCol.doc('rep_bulk_1').set(validReportPayload('alice_uid')));
+    await assertSucceeds(aliceCol.doc('rep_bulk_2').set(validReportPayload('alice_uid')));
+
+    // Cross-user list on Alice's vault MUST fail
+    await assertFails(bobDb.collection('users/alice_uid/pdf_reports').get());
+
+    // Owner lists and deletes all documents in their own vault
+    const snap = await assertSucceeds(aliceCol.get());
+    assert.equal(snap.size, 2);
+    for (const doc of snap.docs) {
+      await assertSucceeds(doc.ref.delete());
+    }
+
+    const afterSnap = await assertSucceeds(aliceCol.get());
+    assert.equal(afterSnap.size, 0);
+  });
 });
+

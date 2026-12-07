@@ -294,4 +294,22 @@ export class ControlPlaneStore {
     }
     return list.slice(0, safeLimit);
   }
+
+  async deleteDeviceData(deviceKeyId) {
+    const telemetryMap = this.telemetryByDevice.get(deviceKeyId);
+    const deletedTelemetryCount = telemetryMap ? telemetryMap.size : 0;
+    this.telemetryByDevice.delete(deviceKeyId);
+
+    const decisionMap = this.decisionsByDevice.get(deviceKeyId);
+    const deletedDecisionCount = decisionMap ? decisionMap.size : 0;
+    this.decisionsByDevice.delete(deviceKeyId);
+
+    const deviceKeyRevoked = this.deviceKeys.delete(deviceKeyId);
+
+    return {
+      deletedTelemetryCount,
+      deletedDecisionCount,
+      deviceKeyRevoked
+    };
+  }
 }

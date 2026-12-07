@@ -3,6 +3,7 @@ package com.example.data.cloud
 import com.example.domain.cloud.BillingVerifyRequest
 import com.example.domain.cloud.BillingVerifyResponse
 import com.example.domain.cloud.CloudQuotaStatusResponse
+import com.example.domain.cloud.DeviceDataDeletionResponse
 import com.example.domain.cloud.RedactedSyncRecord
 import com.example.domain.cloud.TelemetrySyncBatchRequest
 import com.example.domain.cloud.TelemetrySyncBatchResponse
@@ -296,6 +297,47 @@ class CloudControlPlaneClient(
         } catch (t: Throwable) {
             CloudApiResult.Failure(NetworkDiagnosticError.fromThrowable(t))
         }
+    }
+
+    suspend fun deleteDeviceData(
+        baseUrl: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): CloudApiResult<DeviceDataDeletionResponse> = withContext(Dispatchers.IO) {
+        val validated = validateControlPlaneUrl(baseUrl)
+        if (validated is EndpointValidationResult.Rejected) {
+            return@withContext CloudApiResult.Failure(
+                NetworkDiagnosticError.BlockedEndpoint(validated.reason)
+            )
+        }
+        val safeBase = (validated as EndpointValidationResult.Allowed).normalizedUrl
+        val path = "/v1/devices/data"
+        val nonce = UUID.randomUUID().toString()
+        val keyId = signer.keyFingerprint()
+        val emptyBodySha = PiiRedactor.sha256Hex("")
+        val canonicalRequest = "DELETE|$path|$nowMillis|$nonce|$emptyBodySha"
+        val signedDigest = signer.signCanonicalPayload(
+            canonicalPayload = canonicalRequest,
+            signedAtUtcMillis = nowMillis
+        )
+        val request = Request.Builder()
+            .url("$safeBase$path")
+            .delete()
+            .header("Accept", "application/json")
+            .header("Accept-Encoding", "identity")
+            .header("Cache-Control", "no-store")
+            .header(HEADER_KEY_ID, keyId)
+            .header(HEADER_TIMESTAMP, nowMillis.toString())
+            .header(HEADER_NONCE, nonce)
+            .header(HEADER_BODY_SHA256, emptyBodySha)
+            .header(HEADER_SIGNATURE, signedDigest.hmacSignatureHex)
+            .build()
+
+        executeJsonCall(
+            request = request,
+            bytesSent = 0L,
+            errorDetail = "control plane rejected device data deletion",
+            parser = { json.decodeFromString<DeviceDataDeletionResponse>(it) }
+        )
     }
 
     private fun <T> executeSignedPost(

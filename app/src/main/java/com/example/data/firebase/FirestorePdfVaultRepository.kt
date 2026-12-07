@@ -12,6 +12,7 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.ServerTimestamp
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
@@ -53,6 +54,8 @@ interface PdfVaultRepository {
     ): Result<String>
 
     suspend fun deletePdfReport(userId: String, reportId: String): Result<Unit>
+
+    suspend fun deleteAllUserReports(userId: String): Result<Int>
 }
 
 class FirestorePdfVaultRepository(
@@ -168,6 +171,34 @@ class FirestorePdfVaultRepository(
                 .delete()
                 .await()
             Result.success(Unit)
+        } catch (e: Exception) {
+            try {
+                handleFirestoreError(e, OperationType.DELETE, path)
+            } catch (logged: Exception) {
+                Result.failure(logged)
+            }
+        }
+    }
+
+    override suspend fun deleteAllUserReports(userId: String): Result<Int> {
+        if (userId.isBlank()) return Result.success(0)
+        val firestore = db
+            ?: return Result.failure(IllegalStateException("Firestore database is unavailable"))
+        val path = "users/$userId/pdf_reports"
+        return try {
+            val snapshot = firestore.collection("users")
+                .document(userId)
+                .collection("pdf_reports")
+                .get()
+                .await()
+            var deletedCount = 0
+            for (doc in snapshot.documents) {
+                doc.reference.delete().await()
+                deletedCount += 1
+            }
+            Result.success(deletedCount)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             try {
                 handleFirestoreError(e, OperationType.DELETE, path)

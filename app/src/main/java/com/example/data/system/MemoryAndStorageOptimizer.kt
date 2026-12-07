@@ -300,6 +300,22 @@ class MemoryAndStorageOptimizer(
             )
         }
 
+        /**
+         * Removes all exported PNG, PDF, JSON, and CSV share files from `cacheDir/shared_reports`
+         * during a user-initiated "Delete My Data" action.
+         */
+        fun clearShareCache(cacheDir: File): Int {
+            val dir = File(cacheDir, SHARE_SUBDIR)
+            if (!dir.exists() || !dir.isDirectory) return 0
+            var deleted = 0
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.delete()) {
+                    deleted += 1
+                }
+            }
+            return deleted
+        }
+
         private fun directorySizeBytes(dir: File): Long {
             if (!dir.exists()) return 0L
             if (dir.isFile) return dir.length().coerceAtLeast(0L)

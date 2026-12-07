@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -78,6 +80,7 @@ import com.example.ui.theme.GraphiteBorder
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SignalCoral
+import kotlinx.coroutines.launch
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SlateMuted
 import com.example.ui.viewmodel.SubscriptionUiState
@@ -591,15 +594,71 @@ fun SubscriptionPaywallScreen(
                 }
             }
 
-            // Dedicated Guardrail Status & Immutable Audit Log Panel
-            GuardrailStatusPanel(
-                entitlement = uiState.entitlement,
-                health = uiState.guardrailHealth,
-                auditLedger = uiState.auditLedger,
-                onRunSweeperNow = onRunSweeperNow,
-                onTestStaleEvent = onTestStaleEvent,
-                onTestDuplicateReplay = onTestDuplicateReplay
-            )
+            // Google Play Recurring Subscription Terms & Management Deep Link
+            val playManageContext = LocalContext.current
+            val managePlayFallback = stringResource(R.string.pro_manage_play_fallback)
+            val paywallScope = androidx.compose.runtime.rememberCoroutineScope()
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CardElevated)
+                    .border(1.dp, GraphiteBorder, RoundedCornerShape(16.dp))
+                    .padding(14.dp)
+                    .testTag("paywall_billing_terms_card")
+            ) {
+                Text(
+                    text = stringResource(R.string.pro_billing_terms_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = InkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.pro_billing_terms_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateMuted
+                )
+                OutlinedButton(
+                    onClick = {
+                        val opened = runCatching {
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://play.google.com/store/account/subscriptions")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            playManageContext.startActivity(intent)
+                        }.isSuccess
+                        if (!opened) {
+                            paywallScope.launch {
+                                snackbarHostState.showSnackbar(managePlayFallback)
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("paywall_manage_play_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.pro_action_manage_google_play),
+                        color = ElectricCyan,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            // Dedicated Guardrail Status & Immutable Audit Log Panel (Debug / Local Preview builds only)
+            if (isLocalPreviewEnabled) {
+                GuardrailStatusPanel(
+                    entitlement = uiState.entitlement,
+                    health = uiState.guardrailHealth,
+                    auditLedger = uiState.auditLedger,
+                    onRunSweeperNow = onRunSweeperNow,
+                    onTestStaleEvent = onTestStaleEvent,
+                    onTestDuplicateReplay = onTestDuplicateReplay,
+                    showDebugSimulationControls = isLocalPreviewEnabled
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

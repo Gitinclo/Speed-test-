@@ -248,6 +248,14 @@ fun DecisionVerdictCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateMuted
                 )
+                if (evaluation.evaluationSource == EvaluationSource.GEMINI_AI) {
+                    Text(
+                        text = stringResource(R.string.decision_ai_advisory_footnote),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMuted,
+                        modifier = Modifier.testTag("decision_ai_advisory_footnote")
+                    )
+                }
             }
         }
 

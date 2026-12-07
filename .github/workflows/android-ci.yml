@@ -42,6 +42,49 @@ jobs:
             exit 1
           fi
 
+      - name: Google Play Policy Preflight Gate
+        run: |
+          node -e '
+            const fs = require("fs");
+            const manifest = fs.readFileSync("app/src/main/AndroidManifest.xml", "utf8");
+            const strings = fs.readFileSync("app/src/main/res/values/strings.xml", "utf8");
+            const gradle = fs.readFileSync("app/build.gradle.kts", "utf8");
+
+            if (!manifest.includes("android:allowBackup=\"false\"")) {
+              throw new Error("AndroidManifest.xml must declare android:allowBackup=\"false\"");
+            }
+            const prohibitedPerms = [
+              "READ_EXTERNAL_STORAGE",
+              "WRITE_EXTERNAL_STORAGE",
+              "READ_MEDIA_IMAGES",
+              "READ_MEDIA_VIDEO",
+              "ACCESS_BACKGROUND_LOCATION",
+              "REQUEST_INSTALL_PACKAGES",
+              "QUERY_ALL_PACKAGES",
+              "SYSTEM_ALERT_WINDOW"
+            ];
+            for (const perm of prohibitedPerms) {
+              if (manifest.includes(perm)) {
+                throw new Error(`Prohibited Play Store permission found in AndroidManifest.xml: ${perm}`);
+              }
+            }
+            const titleMatch = strings.match(/<string name="app_name">([^<]+)<\/string>/);
+            if (!titleMatch) throw new Error("Missing app_name in strings.xml");
+            const appName = titleMatch[1].trim();
+            if (appName.length === 0 || appName.length > 30) {
+              throw new Error(`app_name must be 1..30 chars, got ${appName.length}: ${appName}`);
+            }
+            if (/\b(free|best|#1)\b/i.test(appName) || (appName.length > 3 && appName === appName.toUpperCase())) {
+              throw new Error(`app_name violates Play Store metadata policy: ${appName}`);
+            }
+            for (const req of ["useLegacyPackaging = false", "isMinifyEnabled = true", "isShrinkResources = true"]) {
+              if (!gradle.includes(req)) {
+                throw new Error(`app/build.gradle.kts missing Play release requirement: ${req}`);
+              }
+            }
+            console.log(`Play Policy Preflight PASS (app_name="${appName}", allowBackup=false, 0 prohibited permissions, 16KB packaging & R8 enabled).`);
+          '
+
       - name: Check Cloud Control Plane & Spend Kill-Switch syntax (Node 20)
         run: |
           node --check \

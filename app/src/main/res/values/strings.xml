@@ -453,6 +453,56 @@
     <string name="last_session_jitter_fmt">±%1$.1f ms</string>
     <string name="cd_last_session_uptime_bar">Recent network uptime probe timeline</string>
     <string name="cd_last_session_open_history">Open full speed test history</string>
+
+    <!-- Play Store Launch: Privacy, Data Safety & Account/Data Deletion -->
+    <string name="privacy_data_safety_title">Google Play Data Safety Summary</string>
+    <string name="privacy_data_safety_subtitle">Exact breakdown of what stays on-device vs. optional cloud sync</string>
+    <string name="privacy_data_safety_bullet_local">• On-Device Only (Default): Speed history, latency logs, and verdicts stay in local Room SQLite storage.</string>
+    <string name="privacy_data_safety_bullet_vault">• Optional Google Sign-In Vault: Only saved when you explicitly sign in and save a signed PDF report to Firestore.</string>
+    <string name="privacy_data_safety_bullet_cloud">• Optional Cloud Control Plane: Redacted telemetry synced over HTTPS with HMAC-SHA256 &amp; AES-256-GCM when enabled.</string>
+    <string name="privacy_data_safety_bullet_ai">• AI Network Copilot: Sends PII-redacted metrics to Gemini via Firebase AI Logic with App Check.</string>
+    <string name="privacy_data_safety_bullet_noads">• Zero Ads or Tracking: No third-party ad networks, behavioral analytics, or background location tracking.</string>
+    <string name="action_delete_my_data">Delete My Data</string>
+    <string name="delete_data_dialog_title">Delete Your PulseNet Data?</string>
+    <string name="delete_data_dialog_body">Select which data stores to permanently erase. This action cannot be undone.</string>
+    <string name="delete_option_local_title">On-Device History &amp; Cached Exports</string>
+    <string name="delete_option_local_desc">Clears speed test history, Wi-Fi health logs, local verdicts, and cached PNG/PDF/CSV shares.</string>
+    <string name="delete_option_vault_title">Firebase PDF Cloud Vault</string>
+    <string name="delete_option_vault_desc_signed_in">Deletes all saved PDF evidence reports for %1$s from Firestore.</string>
+    <string name="delete_option_vault_desc_signed_out">Not signed in with Google. Sign in on Copilot to manage cloud vault reports.</string>
+    <string name="delete_option_cloud_title">Cloud Control Plane &amp; Device Key</string>
+    <string name="delete_option_cloud_desc_configured">Sends a signed DELETE /v1/devices/data request to purge synced records and revoke your device key.</string>
+    <string name="delete_option_cloud_desc_unconfigured">No Cloud Control Plane URL configured (Local-Only mode).</string>
+    <string name="delete_option_signout_title">Sign Out of Google Account</string>
+    <string name="delete_option_signout_desc">Disconnects your Google Sign-In session on this device after deletion.</string>
+    <string name="delete_data_confirm_action">Permanently Delete</string>
+    <string name="delete_data_in_progress">Deleting selected data…</string>
+    <string name="delete_data_dismiss">Done</string>
+
+    <!-- Play Store Launch: App Info & Legal -->
+    <string name="settings_section_app_info">App Info &amp; Legal</string>
+    <string name="app_info_version_fmt">Version %1$s (Build %2$d)</string>
+    <string name="app_info_privacy_note">Privacy-First Architecture: Sensitive fields (Wi-Fi SSID, IP addresses, emails) are redacted by default before sharing, AI analysis, or cloud sync.</string>
+    <string name="app_info_billing_note">Billing &amp; Subscriptions: Managed securely by Google Play. Subscriptions renew automatically unless canceled at least 24 hours before the renewal date in Google Play Subscriptions.</string>
+    <string name="app_info_ai_note">AI Advisory Notice: Gemini AI outputs in Copilot and Sort, Score &amp; Decide are informational diagnostics and may occasionally be inaccurate—verify against raw throughput and latency metrics.</string>
+
+    <!-- Play Store Launch: Paywall Recurring Billing Disclosure -->
+    <string name="pro_billing_terms_title">Google Play Subscription Terms</string>
+    <string name="pro_billing_terms_body">Payment is charged to your Google Play account upon confirmation. Subscriptions automatically renew unless auto-renew is turned off at least 24 hours before the end of the current billing period. You can manage or cancel anytime in Google Play Subscriptions.</string>
+    <string name="pro_action_manage_google_play">Manage in Google Play</string>
+    <string name="pro_manage_play_fallback">Open the Google Play Store app → Profile → Payments &amp; subscriptions → Subscriptions to manage PulseNet Pro.</string>
+
+    <!-- Play Store Launch: Prominent Location Permission Rationale -->
+    <string name="location_rationale_title">Allow Location to Show Wi-Fi Name?</string>
+    <string name="location_rationale_body">Android requires Location permission solely to read the active Wi-Fi network name (SSID) while PulseNet is open. PulseNet never tracks your GPS coordinates, never runs background location checks, and redacts SSIDs in exports by default. You can run full speed tests without granting this permission.</string>
+    <string name="location_rationale_continue">Continue</string>
+    <string name="location_rationale_not_now">Not Now</string>
+
+    <!-- Play Store Launch: Generative AI Transparency Notice -->
+    <string name="copilot_advisory_notice">AI Advisory • Outputs are informational and generated from PII-redacted metrics. Verify critical SLA claims against raw test logs.</string>
+    <string name="copilot_action_clear_outputs">Clear Outputs</string>
+    <string name="decision_ai_advisory_footnote">AI-assisted advisory score • Verify against raw throughput &amp; latency logs.</string>
 </resources>
+
 
 

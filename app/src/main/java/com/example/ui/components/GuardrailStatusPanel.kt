@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.domain.subscription.AuditVerdict
 import com.example.domain.subscription.BillingAuditRecord
@@ -75,6 +76,7 @@ fun GuardrailStatusPanel(
     onTestStaleEvent: () -> Unit = {},
     onTestDuplicateReplay: () -> Unit = {},
     initiallyExpanded: Boolean = true,
+    showDebugSimulationControls: Boolean = BuildConfig.DEBUG,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(initiallyExpanded) }
@@ -287,58 +289,60 @@ fun GuardrailStatusPanel(
                     )
                 }
 
-                // Guardrail Verification Action Row
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = onRunSweeperNow,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("guardrail_run_sweeper_button")
+                // Guardrail Verification Action Row (Debug builds only)
+                if (showDebugSimulationControls) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = stringResource(R.string.guardrail_action_sweep),
-                            color = ElectricCyan,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onTestStaleEvent,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("guardrail_test_stale_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.guardrail_action_test_stale),
-                            color = AmberPulse,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onTestDuplicateReplay,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("guardrail_test_duplicate_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.guardrail_action_test_dup),
-                            color = SignalEmerald,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        OutlinedButton(
+                            onClick = onRunSweeperNow,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("guardrail_run_sweeper_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.guardrail_action_sweep),
+                                color = ElectricCyan,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onTestStaleEvent,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("guardrail_test_stale_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.guardrail_action_test_stale),
+                                color = AmberPulse,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onTestDuplicateReplay,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("guardrail_test_duplicate_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.guardrail_action_test_dup),
+                                color = SignalEmerald,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 

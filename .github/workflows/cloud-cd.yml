@@ -63,6 +63,40 @@ jobs:
             cloud/control-plane/test/*.test.mjs \
             cloud/spend-killswitch/test/*.test.mjs
 
+      - name: Validate Terraform configuration hygiene & remote state template
+        run: |
+          node -e '
+            const fs = require("fs");
+            const files = [
+              "infra/terraform/main.tf",
+              "infra/terraform/variables.tf",
+              "infra/terraform/outputs.tf",
+              "infra/terraform/backend.tf.example"
+            ];
+            for (const f of files) {
+              const content = fs.readFileSync(f, "utf8");
+              let depth = 0;
+              for (const ch of content) {
+                if (ch === "{") depth++;
+                if (ch === "}") depth--;
+                if (depth < 0) throw new Error(`Unbalanced closing brace in ${f}`);
+              }
+              if (depth !== 0) throw new Error(`Unbalanced braces (depth=${depth}) in ${f}`);
+            }
+            const mainTf = fs.readFileSync("infra/terraform/main.tf", "utf8");
+            for (const resource of [
+              "google_cloud_run_v2_service",
+              "google_service_account",
+              "google_billing_budget",
+              "google_secret_manager_secret"
+            ]) {
+              if (!mainTf.includes(resource)) {
+                throw new Error(`infra/terraform/main.tf missing expected resource: ${resource}`);
+              }
+            }
+            console.log("Terraform static hygiene check PASS (4 files verified).");
+          '
+
       - name: Build Control Plane Docker image
         run: docker build -t pulsenet-control-plane:${{ github.sha }} cloud/control-plane
 

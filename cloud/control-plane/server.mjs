@@ -378,6 +378,57 @@ export function createControlPlaneServer(options = {}) {
         });
       }
 
+      if (method === "DELETE" && path === "/v1/devices/data") {
+        const keyIdHeader = String(req.headers["x-pulsenet-key-id"] ?? "").trim();
+        const quota = rateLimiter.consume(keyIdHeader || "unknown", nowProvider());
+        if (!quota.allowed) {
+          res.setHeader("Retry-After", String(quota.retryAfterSeconds));
+          return sendJson(res, 429, requestId, {
+            error: "Per-device control-plane rate limit exceeded.",
+            retryAfterSeconds: quota.retryAfterSeconds
+          });
+        }
+
+        const auth = await verifySignedDeviceRequest({
+          headers: req.headers,
+          method,
+          path,
+          rawBody: "",
+          store,
+          requireRegisteredDeviceKeys,
+          replayWindowMs,
+          nowMs: nowProvider()
+        });
+        if (!auth.ok) {
+          logger.warn("device_data_delete_rejected", { requestId, status: auth.status, reason: auth.reason });
+          return sendJson(res, auth.status, requestId, { error: auth.reason });
+        }
+
+        if (typeof store.deleteDeviceData !== "function") {
+          return sendJson(res, 501, requestId, {
+            error: "Configured storage backend does not support device data deletion."
+          });
+        }
+
+        const receipt = await store.deleteDeviceData(auth.keyId);
+        logger.info("device_data_deleted", {
+          requestId,
+          keyId: auth.keyId,
+          deletedTelemetryCount: receipt.deletedTelemetryCount,
+          deletedDecisionCount: receipt.deletedDecisionCount,
+          deviceKeyRevoked: receipt.deviceKeyRevoked
+        });
+        return sendJson(res, 200, requestId, {
+          deleted: true,
+          keyId: auth.keyId,
+          deletedTelemetryCount: receipt.deletedTelemetryCount,
+          deletedDecisionCount: receipt.deletedDecisionCount,
+          deviceKeyRevoked: receipt.deviceKeyRevoked,
+          deletedAtIso: new Date(nowProvider()).toISOString(),
+          region: `${region} (Mumbai)`
+        });
+      }
+
       if (method === "GET" && path === "/v1/sync/telemetry") {
         const keyIdHeader = String(req.headers["x-pulsenet-key-id"] ?? "").trim();
         const quota = rateLimiter.consume(keyIdHeader || "unknown", nowProvider());
@@ -438,6 +489,8 @@ export function createControlPlaneServer(options = {}) {
             Vary: "X-PulseNet-Accept-Encryption",
             "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
             "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
             "X-PulseNet-Crypto-Policy": `tls1.3-hybrid-pqc; aead=${ENVELOPE_VERSION}`,
             "X-Request-Id": requestId
           });
@@ -1115,6 +1168,8 @@ function sendCachedPublicJson(
     "X-PulseNet-Cache": cacheStatus,
     "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
     "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
     "X-PulseNet-Crypto-Policy": `tls1.3-hybrid-pqc; aead=${ENVELOPE_VERSION}`,
     "X-Request-Id": requestId
   };
@@ -1143,6 +1198,8 @@ function sendBuffer(res, statusCode, requestId, buffer, extraHeaders = null) {
     "Cache-Control": "no-store",
     "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
     "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
     "X-PulseNet-Crypto-Policy": `tls1.3-hybrid-pqc; aead=${ENVELOPE_VERSION}`,
     "X-Request-Id": requestId,
     ...(extraHeaders ?? {}),

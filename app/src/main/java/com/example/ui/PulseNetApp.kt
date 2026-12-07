@@ -121,7 +121,14 @@ fun PulseNetApp(
             settingsRepository = appContainer.settingsRepository,
             networkHealthRepository = appContainer.networkHealthRepository,
             speedTestEngine = appContainer.speedTestEngine,
-            monitorScheduler = appContainer.backgroundMonitorScheduler
+            monitorScheduler = appContainer.backgroundMonitorScheduler,
+            historyRepository = appContainer.historyRepository,
+            decisionEvaluationRepository = appContainer.decisionEvaluationRepository,
+            pdfVaultRepository = appContainer.pdfVaultRepository,
+            googleAuthManager = appContainer.googleAuthManager,
+            cloudControlPlaneClient = appContainer.cloudControlPlaneClient,
+            cloudSyncPreferencesRepository = appContainer.cloudSyncPreferencesRepository,
+            telemetryIntegritySigner = appContainer.telemetryIntegritySigner
         )
     )
     val subscriptionViewModel: SubscriptionViewModel = viewModel(
@@ -487,6 +494,9 @@ fun PulseNetApp(
                         val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
                         val verification by settingsViewModel.verificationState.collectAsStateWithLifecycle()
                         val latestHealthLog by settingsViewModel.latestHealthLog.collectAsStateWithLifecycle()
+                        val dataDeletionState by settingsViewModel.dataDeletionState.collectAsStateWithLifecycle()
+                        val copilotState by aiCopilotViewModel.uiState.collectAsStateWithLifecycle()
+                        val settingsContext = androidx.compose.ui.platform.LocalContext.current
 
                         SettingsScreen(
                             settings = settings,
@@ -548,7 +558,13 @@ fun PulseNetApp(
                                     httpProtocolPreference = proto,
                                     singleStreamComparisonEnabled = singleStream
                                 )
-                            }
+                            },
+                            signedInEmail = copilotState.vaultUser?.email,
+                            dataDeletionState = dataDeletionState,
+                            onExecuteDataDeletion = { req ->
+                                settingsViewModel.executeDataDeletion(req, settingsContext)
+                            },
+                            onClearDataDeletionState = settingsViewModel::clearDataDeletionState
                         )
                     }
 

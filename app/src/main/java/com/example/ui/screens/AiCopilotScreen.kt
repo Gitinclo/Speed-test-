@@ -31,6 +31,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -136,8 +138,11 @@ fun AiCopilotScreen(
                 color = SlateMuted
             )
 
-            // Privacy redaction guarantee + active telemetry context pill
-            PrivacyAndContextBanner(uiState = uiState)
+            // Privacy redaction guarantee + AI advisory transparency + active telemetry context pill
+            PrivacyAndContextBanner(
+                uiState = uiState,
+                onClearOutputs = onResetChat
+            )
 
             // 4-mode segmented selector
             Row(
@@ -248,7 +253,10 @@ fun AiCopilotScreen(
 }
 
 @Composable
-private fun PrivacyAndContextBanner(uiState: AiCopilotUiState) {
+private fun PrivacyAndContextBanner(
+    uiState: AiCopilotUiState,
+    onClearOutputs: () -> Unit = {}
+) {
     val activeCtx = uiState.activeContext
     val redactedCount = uiState.totalRedactedCount
 
@@ -297,6 +305,34 @@ private fun PrivacyAndContextBanner(uiState: AiCopilotUiState) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = SlateMuted
             )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("copilot_advisory_banner")
+        ) {
+            Text(
+                text = stringResource(R.string.copilot_advisory_notice),
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateMuted,
+                modifier = Modifier.weight(1f)
+            )
+            if (uiState.chatMessages.isNotEmpty()) {
+                TextButton(
+                    onClick = onClearOutputs,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("copilot_reset_advisory_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.copilot_action_clear_outputs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricCyan
+                    )
+                }
+            }
         }
     }
 }

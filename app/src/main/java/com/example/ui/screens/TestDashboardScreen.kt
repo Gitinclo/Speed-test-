@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +46,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -144,6 +146,7 @@ fun TestDashboardScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showQuickSettingsDialog by remember { mutableStateOf(false) }
+    var showLocationRationaleDialog by remember { mutableStateOf(false) }
     var shareTargetRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
     var dismissedUpgradeBanner by remember { mutableStateOf(false) }
 
@@ -438,14 +441,7 @@ fun TestDashboardScreen(
                         networkEnv = uiState.networkEnv,
                         edgeMetadata = uiState.edgeMetadata,
                         serverHost = endpoints.hostLabel,
-                        onRequestWifiName = {
-                            locationLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        }
+                        onRequestWifiName = { showLocationRationaleDialog = true }
                     )
                     val effectiveLastSession = remember(lastSessionSummary, recentRecords) {
                         if (lastSessionSummary.latestRecord != null) {
@@ -552,14 +548,7 @@ fun TestDashboardScreen(
                             networkEnv = uiState.networkEnv,
                             edgeMetadata = uiState.edgeMetadata,
                             serverHost = endpoints.hostLabel,
-                            onRequestWifiName = {
-                                locationLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
-                            }
+                            onRequestWifiName = { showLocationRationaleDialog = true }
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
@@ -831,6 +820,65 @@ fun TestDashboardScreen(
                 { region, mode, capMb, saveHistory, proto, singleStream ->
                     showQuickSettingsDialog = false
                     handler(region, mode, capMb, saveHistory, proto, singleStream)
+                }
+            }
+        )
+    }
+
+    if (showLocationRationaleDialog) {
+        AlertDialog(
+            onDismissRequest = { showLocationRationaleDialog = false },
+            containerColor = CardElevated,
+            titleContentColor = InkPrimary,
+            textContentColor = SlateMuted,
+            modifier = Modifier.testTag("location_rationale_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.location_rationale_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = InkPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.location_rationale_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLocationRationaleDialog = false
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricCyan,
+                        contentColor = CyanDeep
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("location_rationale_continue_button")
+                ) {
+                    Text(text = stringResource(R.string.location_rationale_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLocationRationaleDialog = false },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("location_rationale_cancel_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.location_rationale_not_now),
+                        color = SlateMuted
+                    )
                 }
             }
         )

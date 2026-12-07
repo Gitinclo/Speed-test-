@@ -343,6 +343,57 @@ export class FirestoreRestControlPlaneStore {
       lastMessageId: String(f.lastMessageId?.stringValue ?? "")
     });
   }
+
+  async deleteDeviceData(deviceKeyId) {
+    const queryUrl = `${this.documentsRoot()}:runQuery`;
+    const queryRes = await this.authedFetch(queryUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: `${this.collectionPrefix}_telemetry_records` }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: "deviceKeyId" },
+              op: "EQUAL",
+              value: { stringValue: String(deviceKeyId) }
+            }
+          }
+        }
+      })
+    });
+    if (!queryRes.ok) {
+      throw new Error(`Firestore deleteDeviceData query failed (HTTP ${queryRes.status}).`);
+    }
+    const rows = await queryRes.json();
+    let deletedTelemetryCount = 0;
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        const docName = row?.document?.name;
+        if (!docName || typeof docName !== "string") continue;
+        const delUrl = `${this.firestoreBaseUrl}/${docName.replace(/^\/+/, "")}`;
+        const delRes = await this.authedFetch(delUrl, { method: "DELETE" });
+        if (delRes.ok) {
+          deletedTelemetryCount += 1;
+        } else if (delRes.status !== 404) {
+          throw new Error(`Firestore deleteDeviceData record delete failed (HTTP ${delRes.status}).`);
+        }
+      }
+    }
+
+    const keyDelRes = await this.authedFetch(this.documentUrl("device_keys", deviceKeyId), {
+      method: "DELETE"
+    });
+    if (!keyDelRes.ok && keyDelRes.status !== 404) {
+      throw new Error(`Firestore deleteDeviceData key delete failed (HTTP ${keyDelRes.status}).`);
+    }
+
+    return {
+      deletedTelemetryCount,
+      deletedDecisionCount: 0,
+      deviceKeyRevoked: keyDelRes.status !== 404
+    };
+  }
 }
 
 function encodeTelemetryFields(deviceKeyId, r) {

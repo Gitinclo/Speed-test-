@@ -74,8 +74,10 @@ import com.example.domain.subscription.BillingAuditRecord
 import com.example.domain.subscription.EntitlementState
 import com.example.domain.subscription.GuardrailHealthSnapshot
 import com.example.domain.subscription.ProFeature
+import com.example.ui.components.AppInfoAndLegalCard
 import com.example.ui.components.CloudControlPlanePanel
 import com.example.ui.components.GuardrailStatusPanel
+import com.example.ui.components.PrivacyAndDataSafetyControls
 import com.example.ui.components.QuickSettingsDialog
 import com.example.ui.components.SettingsProStatusCard
 import com.example.ui.theme.AmberPulse
@@ -90,6 +92,8 @@ import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SlateMuted
 import com.example.ui.viewmodel.CloudSyncUiState
+import com.example.ui.viewmodel.DataDeletionRequest
+import com.example.ui.viewmodel.DataDeletionUiState
 import com.example.ui.viewmodel.IntegrationsUiState
 import com.example.ui.viewmodel.VerificationBannerState
 import java.text.SimpleDateFormat
@@ -146,6 +150,10 @@ fun SettingsScreen(
     onSetSingleStreamComparisonEnabled: (Boolean) -> Unit = {},
     onUpdateExtendedProfile: ((ServerRegion, TestMode, Int, Boolean) -> Unit)? = null,
     onUpdateProProfile: ((ServerRegion, TestMode, Int, Boolean, HttpProtocolPreference, Boolean) -> Unit)? = null,
+    signedInEmail: String? = null,
+    dataDeletionState: DataDeletionUiState = DataDeletionUiState.Idle,
+    onExecuteDataDeletion: (DataDeletionRequest) -> Unit = {},
+    onClearDataDeletionState: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -701,6 +709,14 @@ fun SettingsScreen(
                         color = SlateMuted
                     )
                 }
+                Spacer(modifier = Modifier.height(12.dp))
+                PrivacyAndDataSafetyControls(
+                    signedInEmail = signedInEmail,
+                    hasControlPlaneUrl = cloudSyncState.preferences.controlPlaneBaseUrl.isNotBlank(),
+                    deletionState = dataDeletionState,
+                    onExecuteDataDeletion = onExecuteDataDeletion,
+                    onClearDeletionState = onClearDataDeletionState
+                )
             }
 
             // 24/7 Background Monitor Card
@@ -1001,6 +1017,9 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            // App Info, Version & Legal Disclosures Card
+            AppInfoAndLegalCard()
 
             Spacer(modifier = Modifier.height(16.dp))
         }

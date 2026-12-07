@@ -1,0 +1,22 @@
+# PulseNet Terraform Remote State Template (Google Cloud Storage)
+# ---------------------------------------------------------------------------
+# Copy this file to `infra/terraform/backend.tf` (gitignored if customized per
+# environment) after creating a versioned, uniform-access GCS state bucket:
+#
+#   gcloud storage buckets create gs://<YOUR_ORG>-pulsenet-tfstate-asia-south1 \
+#     --project=<YOUR_GCP_PROJECT_ID> \
+#     --location=asia-south1 \
+#     --uniform-bucket-level-access
+#   gcloud storage buckets update gs://<YOUR_ORG>-pulsenet-tfstate-asia-south1 \
+#     --versioning
+#
+# Then initialize Terraform with:
+#   cd infra/terraform && terraform init -migrate-state
+# ---------------------------------------------------------------------------
+
+terraform {
+  backend "gcs" {
+    bucket = "REPLACE_WITH_YOUR_TFSTATE_BUCKET"
+    prefix = "pulsenet/prod/asia-south1"
+  }
+}

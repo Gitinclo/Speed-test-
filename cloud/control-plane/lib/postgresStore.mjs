@@ -348,4 +348,25 @@ export class PostgresControlPlaneStore {
       evaluatedAtMillis: Number(row.evaluated_at_millis)
     }));
   }
+
+  async deleteDeviceData(deviceKeyId) {
+    const key = String(deviceKeyId);
+    const telRes = await this.query(
+      "DELETE FROM cp_telemetry_records WHERE device_key_id = $1 RETURNING record_timestamp_millis",
+      [key]
+    );
+    const decRes = await this.query(
+      "DELETE FROM cp_decision_evaluations WHERE device_key_id = $1 RETURNING record_timestamp_millis",
+      [key]
+    );
+    const keyRes = await this.query(
+      "DELETE FROM cp_device_keys WHERE key_id = $1 RETURNING key_id",
+      [key]
+    );
+    return {
+      deletedTelemetryCount: telRes?.rows?.length ?? 0,
+      deletedDecisionCount: decRes?.rows?.length ?? 0,
+      deviceKeyRevoked: (keyRes?.rows?.length ?? 0) > 0
+    };
+  }
 }

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: PulseNet Cloud Control Plane API
-  version: 1.3.0
+  version: 1.4.0
   description: >
     Zero-dependency Google Cloud Run (asia-south1) control plane for PulseNet Android.
     Handles device key provisioning, PII-redacted multi-device telemetry sync,
@@ -645,5 +645,37 @@ paths:
           description: Unauthorized device request
         "429":
           description: Per-device rate limit exceeded
+  /v1/devices/data:
+    delete:
+      summary: Permanently delete all synced telemetry, decision evaluations, and registered HMAC key for the authenticated device (Google Play Data Deletion compliance)
+      security:
+        - DeviceHmacHeaders: []
+      parameters:
+        - $ref: '#/components/parameters/KeyIdHeader'
+        - $ref: '#/components/parameters/TimestampHeader'
+        - $ref: '#/components/parameters/NonceHeader'
+        - $ref: '#/components/parameters/BodyShaHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      responses:
+        "200":
+          description: Device telemetry, decision evaluations, and registered key permanently purged
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, keyId, deletedTelemetryCount, deletedDecisionCount, deviceKeyRevoked, deletedAtIso, region]
+                properties:
+                  deleted: { type: boolean }
+                  keyId: { type: string }
+                  deletedTelemetryCount: { type: integer, minimum: 0 }
+                  deletedDecisionCount: { type: integer, minimum: 0 }
+                  deviceKeyRevoked: { type: boolean }
+                  deletedAtIso: { type: string, format: date-time }
+                  region: { type: string }
+        "401":
+          description: Unauthorized or already-revoked device HMAC key
+        "429":
+          description: Per-device rate limit exceeded
+
 
 

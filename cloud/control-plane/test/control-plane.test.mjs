@@ -1907,7 +1907,7 @@ function createMockPostgresExecutor() {
       });
       return { rows: [{ record_timestamp_millis: params[1] }] };
     }
-    if (normalized.includes("FROM cp_telemetry_records")) {
+    if (normalized.startsWith("SELECT") && normalized.includes("FROM cp_telemetry_records")) {
       const [deviceKeyId, sinceMs, limit] = params;
       const rows = telemetryRows
         .filter((r) => r.device_key_id === deviceKeyId && r.record_timestamp_millis > sinceMs)
@@ -1957,7 +1957,7 @@ function createMockPostgresExecutor() {
       decisionRows.set(`${row.device_key_id}:${row.record_timestamp_millis}`, row);
       return { rows: [] };
     }
-    if (normalized.includes("FROM cp_decision_evaluations")) {
+    if (normalized.startsWith("SELECT") && normalized.includes("FROM cp_decision_evaluations")) {
       const [deviceKeyId, verdictFilter, limit] = params;
       let rows = [...decisionRows.values()].filter((r) => r.device_key_id === deviceKeyId);
       if (verdictFilter === "GAMING_READY") rows = rows.filter((r) => r.gaming_ready);
@@ -1973,6 +1973,34 @@ function createMockPostgresExecutor() {
         rows.sort((a, b) => b.evaluated_at_millis - a.evaluated_at_millis || b.record_timestamp_millis - a.record_timestamp_millis);
       }
       return { rows: rows.slice(0, limit) };
+    }
+    if (normalized.startsWith("DELETE FROM cp_telemetry_records")) {
+      const [deviceKeyId] = params;
+      const kept = [];
+      const removed = [];
+      for (const r of telemetryRows) {
+        if (r.device_key_id === deviceKeyId) removed.push({ record_timestamp_millis: r.record_timestamp_millis });
+        else kept.push(r);
+      }
+      telemetryRows.length = 0;
+      telemetryRows.push(...kept);
+      return { rows: removed };
+    }
+    if (normalized.startsWith("DELETE FROM cp_decision_evaluations")) {
+      const [deviceKeyId] = params;
+      const removed = [];
+      for (const [k, row] of decisionRows.entries()) {
+        if (row.device_key_id === deviceKeyId) {
+          removed.push({ record_timestamp_millis: row.record_timestamp_millis });
+          decisionRows.delete(k);
+        }
+      }
+      return { rows: removed };
+    }
+    if (normalized.startsWith("DELETE FROM cp_device_keys")) {
+      const [keyId] = params;
+      const existed = deviceKeys.delete(keyId);
+      return { rows: existed ? [{ key_id: keyId }] : [] };
     }
 
     throw new Error(`Unexpected SQL in mock executor: ${normalized}`);
@@ -2289,6 +2317,159 @@ test("POST /v1/decisions/evaluate and GET /v1/decisions support PostgreSQL persi
     await srvWithAi.close();
   }
 });
+
+test("DELETE /v1/devices/data purges telemetry, decisions, and device key across Memory, Postgres, and Firestore adapters with strict security headers", async () => {
+  const { FirestoreRestControlPlaneStore } = await import("../lib/firestoreStore.mjs");
+  const { PostgresControlPlaneStore } = await import("../lib/postgresStore.mjs");
+
+  const keyId = "play_del_dev_01";
+  const keyBytes = crypto.randomBytes(32);
+
+  // 1. In-memory server end-to-end test + HTTP security header verification
+  const memSrv = await startTestServer({
+    registeredDeviceKeys: new Map([[keyId, keyBytes]])
+  });
+  try {
+    const syncBody = JSON.stringify({
+      records: [
+        {
+          recordTimestampMillis: 1_765_700_001_000,
+          downloadMbps: 220,
+          uploadMbps: 95,
+          pingMs: 14,
+          jitterMs: 2.1,
+          bufferbloatGrade: "A",
+          networkType: "Wi-Fi",
+          redactedNetworkLabel: "Redacted",
+          serverRegion: "AUTO",
+          dataUsedMb: 40,
+          isBackground: false
+        }
+      ]
+    });
+    const syncRes = await fetch(`${memSrv.baseUrl}/v1/sync/telemetry`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/sync/telemetry",
+        rawBody: syncBody,
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "del-seed-sync-001"
+      }),
+      body: syncBody
+    });
+    assert.equal(syncRes.status, 200);
+    assert.equal(syncRes.headers.get("x-frame-options"), "DENY");
+    assert.equal(syncRes.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(syncRes.headers.get("x-content-type-options"), "nosniff");
+
+    const delRes = await fetch(`${memSrv.baseUrl}/v1/devices/data`, {
+      method: "DELETE",
+      headers: buildSignedHeaders({
+        method: "DELETE",
+        path: "/v1/devices/data",
+        rawBody: "",
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "del-exec-001"
+      })
+    });
+    assert.equal(delRes.status, 200);
+    const delJson = await delRes.json();
+    assert.equal(delJson.deleted, true);
+    assert.equal(delJson.keyId, keyId);
+    assert.equal(delJson.deletedTelemetryCount, 1);
+    assert.equal(delJson.deviceKeyRevoked, true);
+
+    // Subsequent signed request with the revoked key MUST fail closed (401)
+    const afterRes = await fetch(`${memSrv.baseUrl}/v1/sync/telemetry`, {
+      method: "GET",
+      headers: buildSignedHeaders({
+        method: "GET",
+        path: "/v1/sync/telemetry",
+        rawBody: "",
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "del-after-001"
+      })
+    });
+    assert.equal(afterRes.status, 401);
+  } finally {
+    await memSrv.close();
+  }
+
+  // 2. PostgreSQL adapter parameterized deleteDeviceData verification
+  const mockPg = createMockPostgresExecutor();
+  const pgStore = new PostgresControlPlaneStore({ query: mockPg.query });
+  await pgStore.saveDeviceKey(keyId, keyBytes);
+  await pgStore.ingestTelemetryBatch(keyId, [
+    {
+      recordTimestampMillis: 1_765_700_002_000,
+      downloadMbps: 180,
+      uploadMbps: 60,
+      pingMs: 18,
+      jitterMs: 3.0,
+      networkType: "Wi-Fi",
+      redactedNetworkLabel: "Redacted",
+      serverRegion: "AUTO",
+      dataUsedMb: 25
+    }
+  ]);
+  await pgStore.saveDecisionEvaluation(keyId, {
+    recordTimestampMillis: 1_765_700_002_000,
+    overallScore: 88,
+    tierGrade: "A",
+    category: "Balanced",
+    gamingReady: true,
+    videoCallReady: true,
+    streaming4kReady: true,
+    slaDisputeRecommended: false,
+    confidencePercent: 90,
+    summaryReason: "Good link.",
+    recommendedAction: "Keep monitoring.",
+    evaluationSource: "CALIBRATED_RUBRIC",
+    modelUsed: "calibrated-rubric-v1",
+    evaluatedAtMillis: 1_765_700_003_000
+  });
+  const pgDel = await pgStore.deleteDeviceData(keyId);
+  assert.equal(pgDel.deletedTelemetryCount, 1);
+  assert.equal(pgDel.deletedDecisionCount, 1);
+  assert.equal(pgDel.deviceKeyRevoked, true);
+  assert.equal(await pgStore.getDeviceKey(keyId), null);
+  assert.deepEqual(await pgStore.queryTelemetrySince(keyId, 0, 10), []);
+  assert.deepEqual(await pgStore.queryDecisionEvaluations(keyId), []);
+
+  // 3. Firestore REST adapter deleteDeviceData verification
+  const fsCalls = [];
+  const fsStore = new FirestoreRestControlPlaneStore({
+    projectId: "pulsenet-test-proj",
+    collectionPrefix: "pulsenet",
+    tokenProvider: async () => "fake-gcp-token",
+    fetchImpl: async (url, init = {}) => {
+      fsCalls.push({ url, method: init.method ?? "GET" });
+      if (url.endsWith(":runQuery")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            { document: { name: "projects/pulsenet-test-proj/databases/(default)/documents/pulsenet_telemetry_records/rec1" } },
+            { document: { name: "projects/pulsenet-test-proj/databases/(default)/documents/pulsenet_telemetry_records/rec2" } }
+          ]
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+  });
+  const fsDel = await fsStore.deleteDeviceData(keyId);
+  assert.equal(fsDel.deletedTelemetryCount, 2);
+  assert.equal(fsDel.deviceKeyRevoked, true);
+  assert.equal(fsCalls.filter((c) => c.method === "DELETE").length, 3);
+});
+
 
 
 

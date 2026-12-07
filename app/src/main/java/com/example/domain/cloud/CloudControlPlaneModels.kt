@@ -306,3 +306,15 @@ data class CloudQuotaStatusResponse(
     val maxBatchRecords: Int = 50,
     val speedTestEdgeRouting: String = "Cloudflare Edge ($0 Origin Egress)"
 )
+
+@Serializable
+data class DeviceDataDeletionResponse(
+    val deleted: Boolean = false,
+    val keyId: String = "",
+    val deletedTelemetryCount: Int = 0,
+    val deletedDecisionCount: Int = 0,
+    val deviceKeyRevoked: Boolean = false,
+    val deletedAtIso: String = "",
+    val region: String = CloudSyncPreferences.DEFAULT_GCP_REGION
+)
+

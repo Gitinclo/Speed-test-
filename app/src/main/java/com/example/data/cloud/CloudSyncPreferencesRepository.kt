@@ -153,6 +153,16 @@ class CloudSyncPreferencesRepository(
         }
     }
 
+    suspend fun resetSyncStateAfterDeletion() {
+        dataStore.edit { prefs ->
+            prefs[Keys.CLOUD_SYNC_ENABLED] = false
+            prefs[Keys.LAST_SYNC_MILLIS] = 0L
+            prefs[Keys.WATERMARK_MILLIS] = 0L
+            prefs[Keys.TOTAL_RECORDS_SYNCED] = 0
+            prefs[Keys.LAST_VERIFICATION_SUMMARY] = "Cloud data deleted"
+        }
+    }
+
     private fun Preferences.toModel(nowMillis: Long): CloudSyncPreferences {
         val today = utcDateKey(nowMillis)
         val dailyUsed = if (this[Keys.DAILY_UTC_DATE] == today) {
