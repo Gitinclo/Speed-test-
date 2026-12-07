@@ -7,7 +7,7 @@
     "test": "NODE_PATH=./node_modules node --test ../../firestore.test.js"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^3.0.4",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "firebase-tools": "^13.31.1"
   }
 }
