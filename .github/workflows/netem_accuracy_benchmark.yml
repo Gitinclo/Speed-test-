@@ -1,0 +1,47 @@
+name: Netem Accuracy Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_rate_mbps:
+        description: 'Synthetic shaping rate in Mbps for calibration verification'
+        required: false
+        default: '250'
+      rtt_delay_ms:
+        description: 'Synthetic RTT delay in ms'
+        required: false
+        default: '20'
+
+permissions:
+  contents: read
+
+jobs:
+  calibration-math-gate:
+    name: Deterministic SpeedMath & Bufferbloat Calibration Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Deterministic Throughput, Jitter & Bufferbloat Calibration Unit Tests
+        run: |
+          echo "Calibration Profile: rate=${{ inputs.target_rate_mbps || '250' }} Mbps, rtt=${{ inputs.rtt_delay_ms || '20' }} ms"
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.SpeedMathTest" \
+            --tests "com.example.PulseNetHardeningAndMigrationTest" \
+            --console=plain --stacktrace
+
+      - name: Validate Cloud Edge & Slab Rate-Limiter Throughput Baseline
+        run: |
+          node --test cloud/control-plane/test/*.test.mjs

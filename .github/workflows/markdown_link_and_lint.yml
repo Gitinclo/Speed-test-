@@ -1,0 +1,46 @@
+name: Markdown Link and Manifest Lint
+
+on:
+  pull_request:
+    paths:
+      - '**.md'
+      - 'scripts/organize_speedtest_docs.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  markdown-lint:
+    name: Verify Manifest Coverage, Bash Script Syntax & Zero RPG Files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Validate Cleanup Script Syntax & Dry-Run
+        run: |
+          bash -n scripts/organize_speedtest_docs.sh
+          bash scripts/organize_speedtest_docs.sh --dry-run
+
+      - name: Verify All 525 Manifest Files Exist & Relative Markdown Links Resolve
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const manifest = fs.readFileSync("pulsenet_speedtest_docs_manifest.md", "utf8");
+            const paths = [...manifest.matchAll(/^\d+\.\s+`((?:docs|\.github)\/[^`]+)`$/gm)].map(m => m[1]);
+            const missing = paths.filter(p => !fs.existsSync(p));
+            if (paths.length !== 525 || missing.length > 0) {
+              console.error("Manifest count:", paths.length, "Missing manifest files:", missing.slice(0, 20));
+              process.exit(1);
+            }
+            console.log(`Verified all ${paths.length} manifest files exist on disk.`);
+          '

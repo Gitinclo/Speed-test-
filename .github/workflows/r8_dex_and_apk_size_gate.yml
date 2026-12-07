@@ -1,0 +1,64 @@
+name: R8 DEX and APK Size Gate
+
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'build.gradle.kts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r8-dex-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  r8-dex-gate:
+    name: Enforce R8 Full Mode DEX Budget (<= 10 MB, warn > 7.5 MB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify R8 Full Mode & Resource Shrinking Flags
+        run: |
+          grep -q '^android.enableR8.fullMode=true' gradle.properties
+          grep -q '^android.r8.optimizedResourceShrinking=true' gradle.properties
+          if grep -rn 'com.squareup.moshi' app/src/main/java; then
+            echo "Error: Reflection-heavy Moshi reference detected in production sources."
+            exit 1
+          fi
+
+      - name: Run R8 Release Minification
+        run: ./gradlew :app:compileReleaseKotlin :app:minifyReleaseWithR8 --console=plain --stacktrace
+
+      - name: Enforce Release DEX Size Ceiling
+        run: |
+          DEX_DIR="app/build/intermediates/dex/release/minifyReleaseWithR8"
+          TOTAL_BYTES=$(find "$DEX_DIR" -name '*.dex' -exec stat -c%s {} + | awk '{s+=$1} END {print s+0}')
+          TOTAL_MB=$(awk "BEGIN {printf \"%.2f\", $TOTAL_BYTES / 1048576}")
+          echo "Release total DEX size: ${TOTAL_MB} MB (${TOTAL_BYTES} bytes)"
+          # Hard fail above 10 MB Play Vitals DEX ceiling (10,485,760 bytes)
+          if [ "$TOTAL_BYTES" -gt 10485760 ]; then
+            echo "::error::Release DEX size ${TOTAL_MB} MB exceeds 10.00 MB Play Vitals limit!"
+            exit 1
+          fi
+          # Soft warning above 7.5 MB (PulseNet baseline is 7.0 MB)
+          if [ "$TOTAL_BYTES" -gt 7864320 ]; then
+            echo "::warning::Release DEX size ${TOTAL_MB} MB exceeds PulseNet 7.50 MB regression warning threshold."
+          fi

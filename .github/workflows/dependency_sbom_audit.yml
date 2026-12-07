@@ -1,0 +1,67 @@
+name: Dependency and SBOM Audit
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  pull_request:
+    paths:
+      - 'gradle/libs.versions.toml'
+      - 'app/build.gradle.kts'
+      - 'cloud/*/package.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    name: Verify Zero Third-Party Cloud Dependencies & Android Dependency Inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Enforce Zero External NPM Dependencies in Cloud Services
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            for (const pkgPath of ["cloud/control-plane/package.json", "cloud/spend-killswitch/package.json"]) {
+              const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+              const deps = Object.keys(pkg.dependencies || {});
+              if (deps.length > 0) {
+                console.error(`Unexpected external dependencies in ${pkgPath}:`, deps);
+                process.exit(1);
+              }
+              console.log(`${pkgPath}: 0 external dependencies (verified).`);
+            }
+          '
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate Android Release Runtime Dependency Report
+        run: |
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain > release-dependencies.txt
+          grep -i 'kotlin-reflect' release-dependencies.txt && {
+            echo "::warning::kotlin-reflect detected on releaseRuntimeClasspath; review R8 impact."
+          } || echo "Zero kotlin-reflect on releaseRuntimeClasspath."
+
+      - name: Upload Dependency Inventory Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulsenet-dependency-inventory
+          path: release-dependencies.txt
+          retention-days: 14

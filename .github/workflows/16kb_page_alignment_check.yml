@@ -1,0 +1,64 @@
+name: 16 KB Native Page Alignment Check
+
+on:
+  pull_request:
+    paths:
+      - 'app/build.gradle.kts'
+      - 'gradle/libs.versions.toml'
+      - 'app/src/main/jniLibs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-16kb-alignment:
+    name: Verify 16 KB ELF Alignment & Uncompressed JNI Packaging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify useLegacyPackaging = false in app/build.gradle.kts
+        run: |
+          grep -q 'useLegacyPackaging = false' app/build.gradle.kts
+
+      - name: Materialize debug keystore
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --console=plain
+
+      - name: Inspect ELF LOAD Segment Alignment in APK Native Libraries
+        run: |
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          echo "Inspecting APK: $APK"
+          mkdir -p /tmp/apk_jni
+          unzip -qo "$APK" 'lib/*' -d /tmp/apk_jni || true
+          FAILED=0
+          while IFS= read -r so_file; do
+            ALIGN=$(readelf -lW "$so_file" | awk '/LOAD/ {print $NF}' | sort -u)
+            echo "$so_file -> LOAD alignments: $ALIGN"
+            for val in $ALIGN; do
+              DEC=$((val))
+              if [ "$DEC" -lt 16384 ]; then
+                echo "::error::Native library $so_file has LOAD alignment $val (< 16 KB)"
+                FAILED=1
+              fi
+            done
+          done < <(find /tmp/apk_jni -name '*.so')
+          exit "$FAILED"

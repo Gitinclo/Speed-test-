@@ -2,40 +2,41 @@
 
 Welcome to the unified engineering documentation suite for **PulseNet** (`com.aistudio.pulsenet.kxwrmq`) and the **`Gitinclo/Speed-test-`** multi-platform speed test architecture.
 
-All documentation lives outside `app/src/main/assets/` and `app/src/main/res/` so the Android APK remains lean while giving engineers, SREs, partners, and AI coding assistants complete architectural, protocol, algorithmic, and operational specifications.
+All documentation, templates, workflows, and scripts live strictly outside `app/src/main/assets/` and `app/src/main/res/` so the compiled Android APK/AAB and single **7.0 MB** R8 Full Mode `classes.dex` remain lean while giving engineers, SREs, partners, and AI coding assistants complete architectural, protocol, algorithmic, Play Vitals, and operational specifications.
+
+- **Canonical Manifest:** [`../pulsenet_speedtest_docs_manifest.md`](../pulsenet_speedtest_docs_manifest.md)
+- **Automated Pruning & Scaffolding Script:** [`../scripts/organize_speedtest_docs.sh`](../scripts/organize_speedtest_docs.sh)
 
 ---
 
-## 1. Tier-1 Deep Core Specifications (Start Here)
+## 1. PulseNet 12-Domain Engineering Suite (509 Tailored Specs + 16 GitHub Templates & CI Workflows)
 
-These flagship technical specifications document the exact algorithms, wire contracts, thresholds, Room schemas, and Compose rendering pipelines implemented in **PulseNet Android** and standardized across **`Gitinclo/Speed-test-`**:
+Every specification below is grounded directly in PulseNet's verified Android Kotlin/Compose client (`Room v7`, `OkHttp 4.10.0`, `kotlinx.serialization 1.8.0`, recurring-only `Play Billing 7.1.1`, `R8 Full Mode` 7.0 MB DEX, 16 KB page alignment, `MemoryAndStorageOptimizer`) and `asia-south1` zero-dependency Node 20 Cloud Control Plane:
 
-| Area | Deep Technical Specification | Highlights |
-| --- | --- | --- |
-| **Core Architecture** | [`01_core_and_architecture/README.md`](01_core_and_architecture/README.md) | Engineering philosophy, anti-cache/anti-compression rules, PulseNet baseline |
-| **System Architecture** | [`01_core_and_architecture/ARCHITECTURE.md`](01_core_and_architecture/ARCHITECTURE.md) | Clean/MVVM layers, multi-platform parity, concurrency & invariants |
-| **Test Lifecycle** | [`01_core_and_architecture/SPEED_TEST_LIFECYCLE.md`](01_core_and_architecture/SPEED_TEST_LIFECYCLE.md) | `Idle → Latency → Download → Upload → Summary`, abort & handover guards |
-| **Wire / HTTP Protocol** | [`01_core_and_architecture/CLIENT_SERVER_PROTOCOL.md`](01_core_and_architecture/CLIENT_SERVER_PROTOCOL.md) | Cloudflare & custom `/ping`, `/download`, `/upload`, `/meta` contracts |
-| **Download Engine** | [`02_throughput_engines/DOWNLOAD_ENGINE_SPEC.md`](02_throughput_engines/DOWNLOAD_ENGINE_SPEC.md) | 1–8 HTTP/2 streams, 32 KiB zero-alloc reads, 600 ms window, data caps |
-| **Upload Engine** | [`02_throughput_engines/UPLOAD_ENGINE_SPEC.md`](02_throughput_engines/UPLOAD_ENGINE_SPEC.md) | 256 KiB random high-entropy pool, 8 MiB streaming POSTs, uplink bloat |
-| **Warm-Up Trimming** | [`02_throughput_engines/WARMUP_AND_SLOW_START_TRIMMING.md`](02_throughput_engines/WARMUP_AND_SLOW_START_TRIMMING.md) | TCP slow-start BDP analysis, 1.5s warm-up discard, 10% trimmed mean |
-| **Idle Latency** | [`03_latency_jitter_packet_loss/IDLE_LATENCY_MEASUREMENT.md`](03_latency_jitter_packet_loss/IDLE_LATENCY_MEASUREMENT.md) | `LatencyTracker` HTTP 0B & TCP SYN-ACK probes, adaptive convergence `SE <= 1.5 ms` |
-| **Loaded Latency** | [`03_latency_jitter_packet_loss/LOADED_LATENCY_AND_BUFFERBLOAT.md`](03_latency_jitter_packet_loss/LOADED_LATENCY_AND_BUFFERBLOAT.md) | Concurrent `RollingLatencyWindow(16)` probing during DL & UL saturation |
-| **Bufferbloat Grading** | [`03_latency_jitter_packet_loss/BUFFERBLOAT_GRADING_ALGORITHM.md`](03_latency_jitter_packet_loss/BUFFERBLOAT_GRADING_ALGORITHM.md) | Waveform-calibrated `A+` through `F` thresholds & `max(downDelta, upDelta)` |
-| **Jitter & RFC 3550** | [`03_latency_jitter_packet_loss/JITTER_RFC3550_CALCULATION.md`](03_latency_jitter_packet_loss/JITTER_RFC3550_CALCULATION.md) | Chronological outlier trimming, PDV jitter, RFC 3550 Section A.8 formula |
-| **Wi-Fi PHY & RSSI** | [`05_network_diagnostics_and_rf/WIFI_PHY_LINK_SPEED_AND_RSSI.md`](05_network_diagnostics_and_rf/WIFI_PHY_LINK_SPEED_AND_RSSI.md) | `ConnectivityMonitor`, API 29+ `transportInfo`, 2.4/5/6 GHz, `-75 dBm` alerts |
-| **Android Networking** | [`06_client_sdks_and_platforms/MOBILE_ANDROID_OKHTTP_CRONET.md`](06_client_sdks_and_platforms/MOBILE_ANDROID_OKHTTP_CRONET.md) | Tuned OkHttp HTTP/2 pool, `suspendCancellableCoroutine`, Cronet HTTP/3 path |
-| **Result JSON & Share** | [`07_telemetry_analytics_and_storage/RESULT_PAYLOAD_JSON_SCHEMA.md`](07_telemetry_analytics_and_storage/RESULT_PAYLOAD_JSON_SCHEMA.md) | `SpeedTestExportPayload` v1.0 JSON + 1080×1350 PNG via `FileProvider` |
-| **Speedometer Gauge** | [`09_ui_ux_and_visualization/SPEEDOMETER_GAUGE_ANIMATION_SPEC.md`](09_ui_ux_and_visualization/SPEEDOMETER_GAUGE_ANIMATION_SPEC.md) | `CircularSpeedGauge` 270° piece-wise scale (`0..1G`), spring needle, peak hold |
-| **Live Bandwidth Chart** | [`09_ui_ux_and_visualization/REALTIME_SPARKLINE_GRAPH_SPEC.md`](09_ui_ux_and_visualization/REALTIME_SPARKLINE_GRAPH_SPEC.md) | `RealtimeBandwidthChart` dual-series cubic spline, warm-up shade, scrubbing |
-| **Coroutines & Worker** | [`18_mobile_app_architecture/ANDROID_KOTLIN_COROUTINES_ENGINE.md`](18_mobile_app_architecture/ANDROID_KOTLIN_COROUTINES_ENGINE.md) | Structured concurrency, `channelFlow`, 15-min `NetworkMonitorWorker` |
-| **Room SQLite Schema** | [`18_mobile_app_architecture/LOCAL_SQLITE_HISTORY_MIGRATIONS.md`](18_mobile_app_architecture/LOCAL_SQLITE_HISTORY_MIGRATIONS.md) | `PulseNetDatabase` v3, `MIGRATION_1_2` & `MIGRATION_2_3`, Private One-Off mode |
+| # | Domain | Directory (Lead Spec) | Files | Scope Summary |
+| :---: | --- | --- | :---: | --- |
+| 01 | **Measurement Physics & Throughput Algorithms** | [`01-measurement-physics/`](01-measurement-physics/THROUGHPUT_MATHEMATICS.md) | 50 | Decimal Mbps (`1e6` bps), TCP/TLS/IP overhead, slow-start warm-up trimming, EWMA, BDP, `RotatingPayloadPool`, ITU-T Y.1540 |
+| 02 | **Latency, Jitter & Bufferbloat Engine** | [`02-latency-jitter-bufferbloat/`](02-latency-jitter-bufferbloat/IDLE_RTT_PING_METHODOLOGY.md) | 45 | Idle & loaded DL/UL RTT, Bufferbloat `A+`–`F`, Apple RPM, RFC 3550 jitter, P95/P99/P999, AQM fingerprinting, VoIP/Gaming MOS |
+| 03 | **Network Protocols & Transport Layer** | [`03-network-protocols/`](03-network-protocols/HTTP2_MULTIPLEXING_STREAM_WEIGHTS.md) | 45 | HTTP/1.1, HTTP/2, HTTP/3 QUIC, Cloudflare edge, dual-stack IPv4/IPv6 Happy Eyeballs, CGNAT/464XLAT, TLS 1.3, OkHttp & Cronet |
+| 04 | **Server Infrastructure, Anycast & Routing** | [`04-server-infrastructure/`](04-server-infrastructure/SERVER_SELECTION_ALGORITHM.md) | 45 | Server selection, Anycast vs. unicast, BGP/ASN affinity, slab rate limiting, Linux `sysctl`/`XDP`, `asia-south1` PoPs, Rust edge |
+| 05 | **Android Client Architecture & Jetpack Compose** | [`05-android-client-architecture/`](05-android-client-architecture/CLEAN_ARCHITECTURE_LAYER_MAP.md) | 45 | Clean/MVI, manual `AppContainer` DI, 60/120 FPS Canvas gauges, Room v7, WorkManager, `ConnectivityManager`, Play Billing & ledgers |
+| 06 | **Android RAM, ROM & Play Vitals Optimization** | [`06-ram-rom-vitals/`](06-ram-rom-vitals/GOOGLE_PLAY_FEB_2027_MEMORY_POLICY.md) | 45 | Play Feb 2027 memory policy, 90 MB FG / 45 MB BG targets, R8 Full Mode 7.0 MB DEX, Moshi removal, 16 KB alignment, `Mutex` WAL compaction |
+| 07 | **Radio, Wi-Fi, Cellular & ISP Diagnostics** | [`07-radio-isp-diagnostics/`](07-radio-isp-diagnostics/ISP_THROTTLING_DETECTION_ENGINE.md) | 45 | ISP throttling & Wehe probes, FCC/TRAI/BEREC alignment, Wi-Fi 6E/7, 5G NR SA/NSA, LAN vs. WAN isolation, Firebase AI Copilot & ISP PDF |
+| 08 | **Telemetry Schema, Analytics & Open Data** | [`08-telemetry-open-data/`](08-telemetry-open-data/TEST_RESULT_CANONICAL_SCHEMA_V3.md) | 40 | Canonical schema, H3 geo aggregation, PII truncation/redaction, signed sync, webhooks/Prometheus/Grafana/MQTT, hash-chained audit trail |
+| 09 | **UI/UX, Accessibility & Data Visualization** | [`09-ui-ux-visualization/`](09-ui-ux-visualization/DESIGN_SYSTEM_OBSIDIAN_TELEMETRY.md) | 40 | Obsidian Telemetry M3 theme, WCAG AAA tokens, logarithmic Canvas gauge, empty-state Canvas radar, TalkBack, foldable adaptive layouts |
+| 10 | **Calibration, Verification & Lab Testing** | [`10-calibration-qa-lab/`](10-calibration-qa-lab/LINUX_TC_NETEM_IMPAIRMENT_LAB.md) | 45 | `tc netem`/TBF/HTB lab, `iperf3`/NDT7 parity (`±2%`), Room v1–v7 migrations, billing tamper tests, 4 GB RAM soak & R8 release QA |
+| 11 | **Security, Anti-Abuse & Play Store Compliance** | [`11-security-play-compliance/`](11-security-play-compliance/GOOGLE_PLAY_DATA_SAFETY_FORM.md) | 40 | Play Data Safety, SDK 36, 16 KB compliance, `network_security_config`, SSRF/redirect defense, HMAC/nonce replay, DPDP 2023 & GDPR |
+| 12 | **ADRs, Incident Runbooks & GitHub Automation** | [`12-runbooks-adrs/`](12-runbooks-adrs/ADR-0002-OKHTTP-OVER-CRONET-DEFAULT.md) | 24 + 16 | `ADR-0002`–`ADR-0010`, `RUNBOOK-01`–`RUNBOOK-15`, plus 5 Issue templates, 2 PR templates, and 9 CI/CD workflows in [`.github/`](../.github/workflows/android-ci.yml) |
+
+### Key ADRs & Operational Runbooks
+- **Architecture Decision Records:** [`ADR-0002` OkHttp Default](12-runbooks-adrs/ADR-0002-OKHTTP-OVER-CRONET-DEFAULT.md) • [`ADR-0003` Kotlinx Serialization over Moshi](12-runbooks-adrs/ADR-0003-KOTLINX-SERIALIZATION-OVER-MOSHI.md) • [`ADR-0004` Canvas Gauge over Raster/Lottie](12-runbooks-adrs/ADR-0004-CANVAS-GAUGE-OVER-LOTTIE-RASTER.md) • [`ADR-0005` Room WAL Truncate Compaction](12-runbooks-adrs/ADR-0005-ROOM-WAL-TRUNCATE-COMPACTION.md) • [`ADR-0006` Adaptive Multi-Stream Scaling](12-runbooks-adrs/ADR-0006-MULTI-STREAM-ADAPTIVE-SCALING.md) • [`ADR-0007` Loaded-Ping Bufferbloat](12-runbooks-adrs/ADR-0007-BUFFERBLOAT-LOADED-PING-METHOD.md) • [`ADR-0008` IPv6 Happy Eyeballs](12-runbooks-adrs/ADR-0008-IPV6-HAPPY-EYEBALLS-RACING.md) • [`ADR-0009` Append-Only Billing Ledger](12-runbooks-adrs/ADR-0009-APPEND-ONLY-BILLING-LEDGER.md) • [`ADR-0010` Zero LeakCanary in APK](12-runbooks-adrs/ADR-0010-ZERO-LEAKCANARY-IN-RELEASE-APK.md)
+- **Operational & Cloud Runbooks:** [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md) • [`CLOUD_BILLING_INDIA_RUNBOOK.md`](CLOUD_BILLING_INDIA_RUNBOOK.md) • [`HIGH_DENSITY_EDGE_AND_COST_BLUEPRINT.md`](HIGH_DENSITY_EDGE_AND_COST_BLUEPRINT.md) • [`POST_QUANTUM_ENCRYPTION_AUDIT_AND_MIGRATION.md`](POST_QUANTUM_ENCRYPTION_AUDIT_AND_MIGRATION.md) • [`PROTOCOL_DIAGNOSTICS_POWER_AND_CLOUD_CACHING.md`](PROTOCOL_DIAGNOSTICS_POWER_AND_CLOUD_CACHING.md) • [`openapi.yaml`](openapi.yaml)
 
 ---
 
-## 2. Complete 25-Domain Engineering Suite (500 Markdown Specifications)
+## 2. Preserved 25-Domain Multi-Platform Reference Suite (500 Specifications)
 
-Every domain directory contains **20 canonical Markdown specifications** (`25 × 20 = 500` files total), aligned across both **PulseNet Android** and the multi-platform **`Gitinclo/Speed-test-`** ecosystem:
+Every pre-existing domain directory (`25 × 20 = 500` specifications) remains intact alongside the 12-domain PulseNet suite:
 
 | # | Domain | Directory (Lead Spec) | Files | Scope Summary |
 | :---: | --- | --- | :---: | --- |
@@ -69,9 +70,7 @@ Every domain directory contains **20 canonical Markdown specifications** (`25 ×
 
 ## 3. Standalone Master Specification & Modular Reference Suite (Preserved)
 
-The original PulseNet standalone specification and pre-existing modular reference collections remain intact and fully cross-referenced:
-
-- [**PulseNet Master Technical Specification (`PULSENET_SPECIFICATION.md`)**](PULSENET_SPECIFICATION.md) — Standalone 1,000+ line Android engineering manual covering architecture, Cloudflare & custom HTTP/2 contracts, math, `ConnectivityManager` safeguards, WorkManager, Room, and UI testing matrices.
+- [**PulseNet Master Technical Specification (`PULSENET_SPECIFICATION.md`)**](PULSENET_SPECIFICATION.md) — Standalone Android engineering manual covering architecture, Cloudflare & custom HTTP/2 contracts, math, `ConnectivityManager` safeguards, WorkManager, Room, and UI testing matrices.
 
 | Collection | Directory | Scope |
 | --- | --- | --- |

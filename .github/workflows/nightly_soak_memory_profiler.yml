@@ -1,0 +1,40 @@
+name: Nightly Soak and Memory Profiler
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly-memory-soak:
+    name: Nightly RAM/ROM Compaction, Leak-Free Trim & Release DEX Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run RAM/ROM Optimization, Compaction & Cold-Start Verification Tests
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.PulseNetMemoryAndStorageOptimizationTest" \
+            --tests "com.example.ExampleRobolectricTest" \
+            --console=plain --stacktrace
+
+      - name: Verify Release R8 Minification & Report DEX Footprint
+        run: |
+          ./gradlew :app:minifyReleaseWithR8 --console=plain
+          du -ch app/build/intermediates/dex/release/minifyReleaseWithR8/*.dex

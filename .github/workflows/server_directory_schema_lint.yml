@@ -1,0 +1,46 @@
+name: Server Directory and OpenAPI Schema Lint
+
+on:
+  pull_request:
+    paths:
+      - 'docs/openapi.yaml'
+      - 'cloud/**'
+      - 'infra/terraform/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  schema-and-control-plane-lint:
+    name: Validate OpenAPI 3.1 Contract & Zero-Dependency Cloud Control Plane
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Verify OpenAPI 3.1 Header & Required Control-Plane Routes
+        run: |
+          grep -q '^openapi: 3\.1\.0' docs/openapi.yaml
+          grep -q '/healthz:' docs/openapi.yaml
+          grep -q '/v1/sync/telemetry:' docs/openapi.yaml
+          grep -q '/v1/billing/verify:' docs/openapi.yaml
+          grep -q '/v1/billing/rtdn:' docs/openapi.yaml
+
+      - name: Syntax-Check & Test Cloud Control Plane & Spend Kill-Switch
+        run: |
+          node --check \
+            cloud/control-plane/server.mjs \
+            cloud/control-plane/lib/*.mjs \
+            cloud/spend-killswitch/index.mjs \
+            cloud/spend-killswitch/lib/*.mjs
+          node --test --experimental-test-coverage \
+            cloud/control-plane/test/*.test.mjs \
+            cloud/spend-killswitch/test/*.test.mjs
