@@ -1,5 +1,5 @@
 # Pin base image to Node 20 Alpine LTS (update digest via Dependabot/Renovate before prod promotion)
-FROM node:20.19.0-alpine3.21 AS runtime
+FROM node:25.2.1-alpine3.21 AS runtime
 
 LABEL org.opencontainers.image.title="pulsenet-control-plane" \
       org.opencontainers.image.description="PulseNet Google Cloud Run control plane (asia-south1)" \
