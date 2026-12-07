@@ -1,0 +1,13 @@
+{
+  "name": "pulsenet-firestore-rules-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated dev dependencies for running root firestore.test.js against the Firebase Firestore Emulator.",
+  "scripts": {
+    "test": "NODE_PATH=./node_modules node --test ../../firestore.test.js"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "firebase-tools": "^13.31.1"
+  }
+}

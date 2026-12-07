@@ -57,9 +57,29 @@ jobs:
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Run JVM & Robolectric unit tests (including Room v1->v6 migrations)
+      - name: Verify exported Room schema matches @Database version
+        run: |
+          DB_VERSION=$(grep -oE 'version\s*=\s*[0-9]+' app/src/main/java/com/example/data/local/PulseNetDatabase.kt | head -n 1 | grep -oE '[0-9]+')
+          SCHEMA_FILE="app/schemas/com.example.data.local.PulseNetDatabase/${DB_VERSION}.json"
+          echo "Checking Room schema snapshot: ${SCHEMA_FILE}"
+          if [ ! -f "${SCHEMA_FILE}" ]; then
+            echo "::error::Missing exported Room schema snapshot ${SCHEMA_FILE} for @Database(version = ${DB_VERSION})"
+            exit 1
+          fi
+
+      - name: Run JVM & Robolectric unit tests (including Room v1->v8 migrations)
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Run Android Lint (Debug)
@@ -81,3 +101,34 @@ jobs:
             app/build/reports/lint-results-debug.html
             app/schemas/
           if-no-files-found: ignore
+
+  firestore-rules:
+    name: Firestore Security Rules Emulator Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (required by Firebase Emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Firestore rules test dependencies
+        working-directory: tests/firestore-rules
+        run: npm install --no-audit --no-fund
+
+      - name: Execute Firestore rules suite under local emulator
+        run: |
+          ./tests/firestore-rules/node_modules/.bin/firebase emulators:exec \
+            --project demo-pulsenet-firestore-test \
+            --only firestore \
+            "NODE_PATH=./tests/firestore-rules/node_modules node --test firestore.test.js"

@@ -1,6 +1,6 @@
 # PulseNet Incident Response, Rollback & Pre-Launch Runbook
 
-> **Last Updated:** `2026-12-05`  
+> **Last Updated:** `2026-12-07`  
 > **Scope:** Google Cloud India (`asia-south1`) Control Plane, GCP Spend Kill-Switch, Play Billing RTDN, and Pre-Launch Android Package Rename.
 
 ---
@@ -69,13 +69,14 @@ By default, `pulsenet-stop-billing` deploys with `KILL_SWITCH_ARMED=false` (`DRY
 
 ---
 
-## 5. Pre-Google-Play Android Package & Namespace Rename Checklist
+## 5. Pre-Google-Play Android Package Rename, Firebase Separation & Release Checklist
 
-To preserve AI Studio preview compatibility and existing Room `v1`–`v6` schema history during development, PulseNet currently uses `applicationId = "com.aistudio.pulsenet.kxwrmq"` and `namespace = "com.example"`. **Before publishing the first listing on Google Play Console**, execute this one-time migration on a dedicated release branch:
+To preserve AI Studio preview compatibility and existing Room `v1`–`v8` schema history during development, PulseNet currently uses `applicationId = "com.aistudio.pulsenet.kxwrmq"`, `namespace = "com.example"`, and a single AI Studio development Firebase binding (`firebase.json` / `app/google-services.json`). **Before publishing the first listing on Google Play Console**, execute this one-time migration on a dedicated release branch:
 
-1. Choose permanent reverse-DNS identifiers (e.g., `applicationId = "io.pulsenet.speedtest"`, `namespace = "io.pulsenet.speedtest"`).
-2. Update `applicationId` and `namespace` in `app/build.gradle.kts` and update `package` declarations/imports across `app/src/main/java/` and `app/src/test/java/`.
-3. Update `app/proguard-rules.pro` (`-keep class io.pulsenet.speedtest.**$$serializer`) and `AndroidManifest.xml` (`FileProvider` authority `${applicationId}.fileprovider` adapts automatically).
-4. Move or regenerate Room schema snapshots from `app/schemas/com.example.data.local.PulseNetDatabase/` to `app/schemas/io.pulsenet.speedtest.data.local.PulseNetDatabase/` and verify `PulseNetHardeningAndMigrationTest`.
-5. Update `PULSENET_ALLOWED_PACKAGE_NAME` in `cloud/control-plane/.env.example`, `cloud/spend-killswitch/deploy-gcp-india.sh`, `infra/terraform/variables.tf`, and `CloudSyncViewModel.kt`.
-6. Run the full verification gate (`:app:testDebugUnitTest`, `:app:lintDebug`, `:app:minifyReleaseWithR8`, and `node --test`).
+1. **Choose permanent reverse-DNS identifiers** (e.g., `applicationId = "io.pulsenet.speedtest"`, `namespace = "io.pulsenet.speedtest"`).
+2. **Update Gradle & Kotlin packages:** Update `applicationId` and `namespace` in `app/build.gradle.kts`, update `package` declarations/imports across `app/src/main/java/` and `app/src/test/java/`, and remove any AI Studio template comments.
+3. **Separate Debug & Release Firebase Projects:** Provision dedicated debug and production Firebase projects, place per-variant `google-services.json` files under `app/src/debug/` and `app/src/release/` registered to the permanent `applicationId` + upload-key SHA-1/SHA-256 fingerprints, update `firebase.json` away from the AI Studio database ID, enforce Firebase App Check on production traffic, and switch release builds from `MissingGoogleServicesStrategy.WARN` to `MissingGoogleServicesStrategy.FAIL`.
+4. **Update ProGuard, Manifest & Room `v8` Schemas:** Update `app/proguard-rules.pro` (`-keep class io.pulsenet.speedtest.**$$serializer`), verify `${applicationId}.fileprovider` in `AndroidManifest.xml`, and move/regenerate Room schema snapshots (`7.json`, `8.json`) from `app/schemas/com.example.data.local.PulseNetDatabase/` to `app/schemas/io.pulsenet.speedtest.data.local.PulseNetDatabase/`.
+5. **Align Control Plane & Recurring-Only Play Billing:** Update `PULSENET_ALLOWED_PACKAGE_NAME` in `cloud/control-plane/.env.example`, `cloud/spend-killswitch/deploy-gcp-india.sh`, `infra/terraform/variables.tf`, and `CloudSyncViewModel.kt`. Confirm only recurring subscription SKUs (`pulsenet_pro_monthly`, `pulsenet_pro_annual`, `pulsenet_enterprise_monthly`, `pulsenet_enterprise_annual`) are configured in Play Console and verified via live RTDN OIDC sandbox delivery.
+6. **Prune Development Workspace Artifacts:** Remove AI Studio chat/prompt exports under `public/assets/aistudio/` before cutting the release tag.
+7. **Run the full verification gate:** Execute `:app:testDebugUnitTest`, `:app:lintDebug`, `:app:minifyReleaseWithR8`, `node --test` (control plane + kill-switch), Firestore emulator rules tests (`tests/firestore-rules/`), `cargo test` (if deploying `cloud/edge-rust/`), and signed `:app:bundleRelease` with CI-managed signing secrets.

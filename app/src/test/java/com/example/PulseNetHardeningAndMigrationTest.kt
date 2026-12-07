@@ -15,6 +15,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.export.IspEvidencePdfExporter
 import com.example.data.export.SpeedTestShareExporter
 import com.example.data.local.BillingAuditLedgerEntity
+import com.example.data.local.IntegrationAuditLedgerEntity
 import com.example.data.local.NetworkHealthLogEntity
 import com.example.data.local.PulseNetDatabase
 import com.example.data.local.SettingsRepository
@@ -81,7 +82,7 @@ class PulseNetHardeningAndMigrationTest {
         get() = ApplicationProvider.getApplicationContext()
 
     // =========================================================================
-    // 1. Room Forward-Only Migration Tests (v1 -> v5, v2 -> v5, v3 -> v5, v4 -> v5)
+    // 1. Room Forward-Only Migration Tests (v1 -> v8, v2 -> v8, v3 -> v8, v4 -> v8, v5 -> v8, v6 -> v8)
     // =========================================================================
 
     @Test
@@ -103,7 +104,7 @@ class PulseNetHardeningAndMigrationTest {
             )
         }
 
-        val migrated = openMigratedV5Database(dbName)
+        val migrated = openMigratedV8Database(dbName)
         try {
             val records = migrated.speedTestDao().observeAll().first()
             assertEquals(1, records.size)
@@ -179,7 +180,7 @@ class PulseNetHardeningAndMigrationTest {
                 """.trimIndent()
             )
         }
-        val migratedV2 = openMigratedV5Database(dbV2)
+        val migratedV2 = openMigratedV8Database(dbV2)
         try {
             assertEquals("v2 row", migratedV2.networkHealthDao().observeLatestLog().first()?.notes)
         } finally {
@@ -207,7 +208,7 @@ class PulseNetHardeningAndMigrationTest {
                 """.trimIndent()
             )
         }
-        val migratedV3 = openMigratedV5Database(dbV3)
+        val migratedV3 = openMigratedV8Database(dbV3)
         try {
             val row = migratedV3.speedTestDao().observeAll().first().single()
             assertEquals("A", row.bufferbloatGrade)
@@ -242,7 +243,7 @@ class PulseNetHardeningAndMigrationTest {
                 """.trimIndent()
             )
         }
-        val migratedV4 = openMigratedV5Database(dbV4)
+        val migratedV4 = openMigratedV8Database(dbV4)
         try {
             val row = migratedV4.speedTestDao().observeAll().first().single()
             assertEquals(610.0, row.singleStreamDownloadMbps ?: 0.0, 0.01)
@@ -265,7 +266,7 @@ class PulseNetHardeningAndMigrationTest {
             PulseNetDatabase.MIGRATION_3_4.migrate(db)
             PulseNetDatabase.MIGRATION_4_5.migrate(db)
         }
-        val migratedV6 = openMigratedV5Database(dbV5)
+        val migratedV6 = openMigratedV8Database(dbV5)
         try {
             // Trigger database open & verify all 3 v6 indices exist in sqlite_master
             assertEquals(0, migratedV6.speedTestDao().observeRecent(10).first().size)
@@ -288,6 +289,75 @@ class PulseNetHardeningAndMigrationTest {
         } finally {
             migratedV6.close()
             context.deleteDatabase(dbV5)
+        }
+    }
+
+    @Test
+    fun `room migrates v6 database via MIGRATION_6_7 preserving records and creating indexed integration_audit_ledger`() = runBlocking {
+        val dbV6 = "test_mig_v6_v8_${UUID.randomUUID()}.db"
+        createLegacyDatabase(dbV6, version = 6) { db ->
+            createV1SpeedTestTable(db)
+            PulseNetDatabase.MIGRATION_1_2.migrate(db)
+            PulseNetDatabase.MIGRATION_2_3.migrate(db)
+            PulseNetDatabase.MIGRATION_3_4.migrate(db)
+            PulseNetDatabase.MIGRATION_4_5.migrate(db)
+            PulseNetDatabase.MIGRATION_5_6.migrate(db)
+            db.execSQL(
+                """
+                INSERT INTO speed_test_records (
+                    timestampMillis, networkType, wifiSsid, ispName, serverHost, edgeColo,
+                    pingMs, jitterMs, loadedDownloadPingMs, loadedUploadPingMs, bufferbloatGrade,
+                    downloadMbps, uploadMbps, bytesTransferred, parallelStreams, durationSeconds,
+                    isBackgroundCheck, cappedByDataLimit, singleStreamDownloadMbps, p50DownloadMbps,
+                    p95DownloadMbps, p99DownloadMbps, peakDownloadMbps, rfc3550JitterMs,
+                    packetLossPercent, httpProtocol, mosScore
+                ) VALUES (
+                    1700000400000, 'WIFI', 'LabV6', 'FiberNet', 'speed.cloudflare.com', 'BOM',
+                    9.8, 1.1, 14.2, 16.5, 'A', 620.0, 290.0, 80000000, 6, 12, 0, 0,
+                    410.0, 615.0, 635.0, 642.0, 650.0, 0.9, 0.0, 'h2', 4.35
+                )
+                """.trimIndent()
+            )
+        }
+
+        val migrated = openMigratedV8Database(dbV6)
+        try {
+            val records = migrated.speedTestDao().observeAll().first()
+            assertEquals(1, records.size)
+            assertEquals("LabV6", records.first().wifiSsid)
+            assertEquals(620.0, records.first().downloadMbps, 0.01)
+
+            // Verify MIGRATION_6_7 created integration_audit_ledger and accepts hash-chained entries
+            migrated.integrationAuditLedgerDao().append(
+                IntegrationAuditLedgerEntity(
+                    tenantId = "tenant_v6_mig",
+                    action = "WEBHOOK_DISPATCH",
+                    actor = "system",
+                    resourceId = "hook_01",
+                    verdict = "ALLOWED",
+                    redactedDetail = "Post v6->v7->v8 migration check",
+                    timestampMillis = 1700000405000L,
+                    prevEntryHash = "0".repeat(64),
+                    entryHash = "a".repeat(64)
+                )
+            )
+            assertEquals(1, migrated.integrationAuditLedgerDao().count())
+            assertEquals("tenant_v6_mig", migrated.integrationAuditLedgerDao().getLatest()?.tenantId)
+
+            val indexNames = mutableSetOf<String>()
+            migrated.openHelper.readableDatabase.query(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    indexNames += cursor.getString(0)
+                }
+            }
+            assertTrue(indexNames.contains("index_integration_audit_ledger_timestampMillis"))
+            assertTrue(indexNames.contains("index_integration_audit_ledger_tenantId"))
+            assertTrue(indexNames.contains("index_test_decision_evaluations_overallScore"))
+        } finally {
+            migrated.close()
+            context.deleteDatabase(dbV6)
         }
     }
 
@@ -677,7 +747,7 @@ class PulseNetHardeningAndMigrationTest {
         helper.close()
     }
 
-    private fun openMigratedV5Database(dbName: String): PulseNetDatabase {
+    private fun openMigratedV8Database(dbName: String): PulseNetDatabase {
         return Room.databaseBuilder(context, PulseNetDatabase::class.java, dbName)
             .addMigrations(
                 PulseNetDatabase.MIGRATION_1_2,
