@@ -52,7 +52,10 @@ class MemoryAndStorageOptimizer(
      * Handles [ComponentCallbacks2.onTrimMemory] from Application.
      * Evicts idle network socket pools immediately on UI_HIDDEN or higher memory pressure,
      * and dispatches asynchronous ROM cache pruning & WAL truncation on Dispatchers.IO.
+     *
+     * Legacy TRIM_MEMORY_* constants remain handled for Android 8-13 (API 26-33) compatibility.
      */
+    @Suppress("DEPRECATION")
     fun onTrimMemory(level: Int): Int {
         val label = trimLevelName(level)
         lastTrimLabel.set(label)
@@ -79,6 +82,7 @@ class MemoryAndStorageOptimizer(
         return evictedPools
     }
 
+    @Suppress("DEPRECATION")
     fun onLowMemory(): Int = onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
 
     /**
@@ -304,6 +308,7 @@ class MemoryAndStorageOptimizer(
                 .sumOf { it.length().coerceAtLeast(0L) }
         }
 
+        @Suppress("DEPRECATION")
         fun trimLevelName(level: Int): String = when (level) {
             ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> "UI_HIDDEN (Background)"
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> "RUNNING_MODERATE"

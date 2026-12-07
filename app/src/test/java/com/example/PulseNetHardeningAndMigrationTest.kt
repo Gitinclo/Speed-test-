@@ -685,7 +685,8 @@ class PulseNetHardeningAndMigrationTest {
                 PulseNetDatabase.MIGRATION_3_4,
                 PulseNetDatabase.MIGRATION_4_5,
                 PulseNetDatabase.MIGRATION_5_6,
-                PulseNetDatabase.MIGRATION_6_7
+                PulseNetDatabase.MIGRATION_6_7,
+                PulseNetDatabase.MIGRATION_7_8
             )
             .allowMainThreadQueries()
             .build()

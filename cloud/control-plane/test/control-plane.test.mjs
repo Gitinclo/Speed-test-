@@ -1856,6 +1856,440 @@ test("enforces tenant-isolated scoped API keys, signed webhooks with replay defe
   }
 });
 
+function createMockPostgresExecutor() {
+  const executedQueries = [];
+  const deviceKeys = new Map();
+  const replayNonces = new Set();
+  const telemetryRows = [];
+  const rtdnEvents = new Set();
+  const entitlements = new Map();
+  const decisionRows = new Map();
+
+  const query = async (sql, params = []) => {
+    executedQueries.push({ sql, params });
+    const normalized = sql.replace(/\s+/g, " ").trim();
+
+    if (normalized.startsWith("INSERT INTO cp_device_keys")) {
+      const [keyId, keyBase64, updatedAt] = params;
+      deviceKeys.set(keyId, { key_id: keyId, key_base64: keyBase64, updated_at_millis: updatedAt });
+      return { rows: [] };
+    }
+    if (normalized.startsWith("SELECT key_base64 FROM cp_device_keys")) {
+      const row = deviceKeys.get(params[0]);
+      return { rows: row ? [row] : [] };
+    }
+    if (normalized.startsWith("INSERT INTO cp_replay_nonces")) {
+      const [nonceKey] = params;
+      if (replayNonces.has(nonceKey)) return { rows: [] };
+      replayNonces.add(nonceKey);
+      return { rows: [{ nonce_key: nonceKey }] };
+    }
+    if (normalized.startsWith("INSERT INTO cp_telemetry_records")) {
+      const exists = telemetryRows.some(
+        (r) => r.device_key_id === params[0] && r.record_timestamp_millis === params[1]
+      );
+      if (exists) return { rows: [] };
+      telemetryRows.push({
+        device_key_id: params[0],
+        record_timestamp_millis: params[1],
+        download_mbps: params[2],
+        upload_mbps: params[3],
+        ping_ms: params[4],
+        jitter_ms: params[5],
+        loaded_download_ping_ms: params[6],
+        loaded_upload_ping_ms: params[7],
+        bufferbloat_grade: params[8],
+        network_type: params[9],
+        redacted_network_label: params[10],
+        server_region: params[11],
+        data_used_mb: params[12],
+        is_background: params[13]
+      });
+      return { rows: [{ record_timestamp_millis: params[1] }] };
+    }
+    if (normalized.includes("FROM cp_telemetry_records")) {
+      const [deviceKeyId, sinceMs, limit] = params;
+      const rows = telemetryRows
+        .filter((r) => r.device_key_id === deviceKeyId && r.record_timestamp_millis > sinceMs)
+        .sort((a, b) => a.record_timestamp_millis - b.record_timestamp_millis)
+        .slice(0, limit);
+      return { rows };
+    }
+    if (normalized.startsWith("INSERT INTO cp_rtdn_events")) {
+      const [messageId] = params;
+      if (rtdnEvents.has(messageId)) return { rows: [] };
+      rtdnEvents.add(messageId);
+      return { rows: [{ message_id: messageId }] };
+    }
+    if (normalized.startsWith("INSERT INTO cp_entitlements")) {
+      entitlements.set(params[0], {
+        purchase_token_hash: params[0],
+        authoritative_tier: params[1],
+        authoritative_status: params[2],
+        expires_at_millis: params[3],
+        event_time_millis: params[4],
+        last_message_id: params[5]
+      });
+      return { rows: [] };
+    }
+    if (normalized.includes("FROM cp_entitlements")) {
+      const row = entitlements.get(params[0]);
+      return { rows: row ? [row] : [] };
+    }
+    if (normalized.startsWith("INSERT INTO cp_decision_evaluations")) {
+      const row = {
+        device_key_id: params[0],
+        record_timestamp_millis: params[1],
+        overall_score: params[2],
+        tier_grade: params[3],
+        category: params[4],
+        gaming_ready: params[5],
+        video_call_ready: params[6],
+        streaming_4k_ready: params[7],
+        sla_dispute_recommended: params[8],
+        confidence_percent: params[9],
+        summary_reason: params[10],
+        recommended_action: params[11],
+        evaluation_source: params[12],
+        model_used: params[13],
+        evaluated_at_millis: params[14]
+      };
+      decisionRows.set(`${row.device_key_id}:${row.record_timestamp_millis}`, row);
+      return { rows: [] };
+    }
+    if (normalized.includes("FROM cp_decision_evaluations")) {
+      const [deviceKeyId, verdictFilter, limit] = params;
+      let rows = [...decisionRows.values()].filter((r) => r.device_key_id === deviceKeyId);
+      if (verdictFilter === "GAMING_READY") rows = rows.filter((r) => r.gaming_ready);
+      else if (verdictFilter === "CALLS_READY") rows = rows.filter((r) => r.video_call_ready);
+      else if (verdictFilter === "STREAMING_4K_READY") rows = rows.filter((r) => r.streaming_4k_ready);
+      else if (verdictFilter === "SLA_DISPUTE") rows = rows.filter((r) => r.sla_dispute_recommended);
+
+      if (normalized.includes("ORDER BY overall_score DESC")) {
+        rows.sort((a, b) => b.overall_score - a.overall_score || b.evaluated_at_millis - a.evaluated_at_millis);
+      } else if (normalized.includes("ORDER BY overall_score ASC")) {
+        rows.sort((a, b) => a.overall_score - b.overall_score || b.evaluated_at_millis - a.evaluated_at_millis);
+      } else {
+        rows.sort((a, b) => b.evaluated_at_millis - a.evaluated_at_millis || b.record_timestamp_millis - a.record_timestamp_millis);
+      }
+      return { rows: rows.slice(0, limit) };
+    }
+
+    throw new Error(`Unexpected SQL in mock executor: ${normalized}`);
+  };
+
+  return { query, executedQueries };
+}
+
+test("PostgresControlPlaneStore uses 100% bound $1..$N SQL parameters and supports full CRUD + decision sort/filter", async () => {
+  const { PostgresControlPlaneStore } = await import("../lib/postgresStore.mjs");
+  const mockPg = createMockPostgresExecutor();
+  const store = new PostgresControlPlaneStore({ query: mockPg.query, nowProvider: () => 1_765_500_000_000 });
+
+  const keyId = "pg_device_01";
+  const keyBytes = Buffer.alloc(32, 0x5c);
+  await store.saveDeviceKey(keyId, keyBytes);
+  const loadedKey = await store.getDeviceKey(keyId);
+  assert.deepEqual(loadedKey, keyBytes);
+
+  assert.equal((await store.claimReplayNonce(keyId, "nonce-pg-1")).ok, true);
+  assert.equal((await store.claimReplayNonce(keyId, "nonce-pg-1")).duplicate, true);
+
+  const ingested = await store.ingestTelemetryBatch(keyId, [
+    {
+      recordTimestampMillis: 1_765_500_001_000,
+      downloadMbps: 410.5,
+      uploadMbps: 205.2,
+      pingMs: 11.0,
+      jitterMs: 1.4,
+      networkType: "Wi-Fi",
+      redactedNetworkLabel: "FiberLink",
+      serverRegion: "BOM",
+      dataUsedMb: 55.0
+    }
+  ]);
+  assert.equal(ingested.acceptedCount, 1);
+  const queried = await store.queryTelemetrySince(keyId, 0, 10);
+  assert.equal(queried.length, 1);
+  assert.equal(queried[0].downloadMbps, 410.5);
+
+  const rtdn = await store.applyPlayRtdn({
+    messageId: "pg-rtdn-1",
+    purchaseTokenHash: "tok#pg1234567890",
+    notificationType: 4,
+    subscriptionId: "pulsenet_pro_annual",
+    eventTimeMillis: 1_765_500_002_000
+  });
+  assert.equal(rtdn.applied, true);
+  const ent = await store.getAuthoritativeEntitlement("tok#pg1234567890");
+  assert.equal(ent.authoritativeTier, "PRO_ANNUAL");
+
+  await store.saveDecisionEvaluation(keyId, {
+    recordTimestampMillis: 1_765_500_001_000,
+    overallScore: 95,
+    tierGrade: "S",
+    category: "Ultra-Responsive Link",
+    gamingReady: true,
+    videoCallReady: true,
+    streaming4kReady: true,
+    slaDisputeRecommended: false,
+    confidencePercent: 94,
+    summaryReason: "Clean fiber run.",
+    recommendedAction: "No action needed.",
+    evaluationSource: "LOCAL_CALIBRATED",
+    modelUsed: "calibrated-rubric-v1",
+    evaluatedAtMillis: 1_765_500_003_000
+  });
+  await store.saveDecisionEvaluation(keyId, {
+    recordTimestampMillis: 1_765_500_002_000,
+    overallScore: 39,
+    tierGrade: "F",
+    category: "ISP SLA Shortfall",
+    gamingReady: false,
+    videoCallReady: false,
+    streaming4kReady: false,
+    slaDisputeRecommended: true,
+    confidencePercent: 92,
+    summaryReason: "Severe SLA shortfall.",
+    recommendedAction: "Open ISP ticket.",
+    evaluationSource: "GEMINI_DECISIONS_API",
+    modelUsed: "gemini-decision-1",
+    evaluatedAtMillis: 1_765_500_004_000
+  });
+
+  const injectionRes = await store.queryDecisionEvaluations(keyId, {
+    verdictFilter: "ALL' OR 1=1 --",
+    sortBy: "overall_score DESC; DROP TABLE cp_decision_evaluations; --",
+    limit: 10
+  });
+  assert.equal(injectionRes.length, 2);
+
+  const slaOnly = await store.queryDecisionEvaluations(keyId, {
+    verdictFilter: "SLA_DISPUTE",
+    sortBy: "LOWEST_SCORE",
+    limit: 10
+  });
+  assert.equal(slaOnly.length, 1);
+  assert.equal(slaOnly[0].tierGrade, "F");
+
+  for (const { sql } of mockPg.executedQueries) {
+    assert.ok(!sql.includes("DROP TABLE"));
+    assert.ok(!sql.includes(keyId));
+    assert.ok(!sql.includes("tok#pg1234567890"));
+  }
+});
+
+test("POST /v1/decisions/evaluate and GET /v1/decisions support PostgreSQL persistence, calibrated rubric, fail-closed AI, and gemini-decision-1", async () => {
+  const mockPg = createMockPostgresExecutor();
+  const keyId = "decision_dev_01";
+  const keyBytes = Buffer.alloc(32, 0x61);
+
+  const srvNoAi = await startTestServer({
+    postgresQuery: mockPg.query,
+    registeredDeviceKeys: new Map([[keyId, keyBytes]]),
+    geminiApiKey: ""
+  });
+  await srvNoAi.store.saveDeviceKey(keyId, keyBytes);
+
+  try {
+    const health = await (await fetch(`${srvNoAi.baseUrl}/healthz`)).json();
+    assert.equal(health.storageBackend, "postgresql");
+
+    const unauth = await fetch(`${srvNoAi.baseUrl}/v1/decisions/evaluate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ record: { recordTimestampMillis: 1_765_600_000_000, downloadMbps: 20 } })
+    });
+    assert.equal(unauth.status, 401);
+
+    const slaBody = JSON.stringify({
+      promisedDownloadMbps: 100,
+      slaThresholdPercent: 70,
+      record: {
+        recordTimestampMillis: 1_765_600_001_000,
+        downloadMbps: 24.5,
+        uploadMbps: 4.2,
+        pingMs: 118.0,
+        jitterMs: 29.0,
+        bufferbloatGrade: "F",
+        packetLossPercent: 3.5,
+        networkType: "Wi-Fi",
+        redactedNetworkLabel: "home@user.com 192.168.1.9"
+      }
+    });
+    const evalResp = await fetch(`${srvNoAi.baseUrl}/v1/decisions/evaluate`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/decisions/evaluate",
+        rawBody: slaBody,
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "dec-rubric-001"
+      }),
+      body: slaBody
+    });
+    assert.equal(evalResp.status, 200);
+    const evalJson = await evalResp.json();
+    assert.equal(evalJson.storageBackend, "postgresql");
+    assert.equal(evalJson.evaluation.slaDisputeRecommended, true);
+    assert.equal(evalJson.evaluation.gamingReady, false);
+    assert.equal(evalJson.evaluation.evaluationSource, "LOCAL_CALIBRATED");
+
+    const reqAiBody = JSON.stringify({
+      requireAi: true,
+      record: {
+        recordTimestampMillis: 1_765_600_002_000,
+        downloadMbps: 250.0,
+        uploadMbps: 120.0,
+        pingMs: 10.0,
+        jitterMs: 1.0
+      }
+    });
+    const reqAiResp = await fetch(`${srvNoAi.baseUrl}/v1/decisions/evaluate`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/decisions/evaluate",
+        rawBody: reqAiBody,
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "dec-failclosed-001"
+      }),
+      body: reqAiBody
+    });
+    assert.equal(reqAiResp.status, 503);
+  } finally {
+    await srvNoAi.close();
+  }
+
+  const capturedUpstreamCalls = [];
+  const srvWithAi = await startTestServer({
+    postgresQuery: mockPg.query,
+    geminiApiKey: "server-secret-manager-gemini-key",
+    decisionsFetchImpl: async (url, init) => {
+      capturedUpstreamCalls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            outputs: [
+              {
+                text: JSON.stringify({
+                  overallScore: 96,
+                  tierGrade: "S",
+                  category: "Ultra-Responsive Link",
+                  gamingReady: true,
+                  videoCallReady: true,
+                  streaming4kReady: true,
+                  slaDisputeRecommended: false,
+                  confidencePercent: 95,
+                  summaryReason: "Fiber gigabit throughput with 9 ms ping passes every check.",
+                  recommendedAction: "Continue scheduled monitoring."
+                })
+              }
+            ]
+          };
+        }
+      };
+    }
+  });
+
+  try {
+    const aiBody = JSON.stringify({
+      promisedDownloadMbps: 300,
+      slaThresholdPercent: 70,
+      record: {
+        recordTimestampMillis: 1_765_600_005_000,
+        downloadMbps: 495.0,
+        uploadMbps: 230.0,
+        pingMs: 9.0,
+        jitterMs: 1.2,
+        bufferbloatGrade: "A+",
+        networkType: "Wi-Fi",
+        redactedNetworkLabel: "secret@corp.example 10.0.0.44"
+      }
+    });
+    const aiResp = await fetch(`${srvWithAi.baseUrl}/v1/decisions/evaluate`, {
+      method: "POST",
+      headers: buildSignedHeaders({
+        method: "POST",
+        path: "/v1/decisions/evaluate",
+        rawBody: aiBody,
+        keyId,
+        keyBytes,
+        timestampMs: Date.now(),
+        nonce: "dec-gemini-001"
+      }),
+      body: aiBody
+    });
+    assert.equal(aiResp.status, 200);
+    const aiJson = await aiResp.json();
+    assert.equal(aiJson.evaluation.overallScore, 96);
+    assert.equal(aiJson.evaluation.tierGrade, "S");
+    assert.equal(aiJson.evaluation.evaluationSource, "GEMINI_DECISIONS_API");
+    assert.equal(aiJson.evaluation.modelUsed, "gemini-decision-1");
+
+    assert.equal(capturedUpstreamCalls.length, 1);
+    assert.equal(
+      capturedUpstreamCalls[0].url,
+      "https://generativelanguage.googleapis.com/v1beta/interactions"
+    );
+    assert.equal(capturedUpstreamCalls[0].init.headers["x-goog-api-key"], "server-secret-manager-gemini-key");
+    assert.equal(capturedUpstreamCalls[0].init.headers["User-Agent"], "aistudio-build");
+    const parsedUpstreamBody = JSON.parse(capturedUpstreamCalls[0].init.body);
+    assert.equal(parsedUpstreamBody.model, "gemini-decision-1");
+    assert.ok(!parsedUpstreamBody.input.includes("secret@corp.example"));
+    assert.ok(!parsedUpstreamBody.input.includes("10.0.0.44"));
+
+    const queryAll = await fetch(
+      `${srvWithAi.baseUrl}/v1/decisions?verdictFilter=ALL&sortBy=HIGHEST_SCORE&limit=10`,
+      {
+        method: "GET",
+        headers: buildSignedHeaders({
+          method: "GET",
+          path: "/v1/decisions",
+          rawBody: "",
+          keyId,
+          keyBytes,
+          timestampMs: Date.now(),
+          nonce: "dec-query-all-001"
+        })
+      }
+    );
+    assert.equal(queryAll.status, 200);
+    const allJson = await queryAll.json();
+    assert.equal(allJson.evaluations.length, 2);
+    assert.equal(allJson.evaluations[0].overallScore, 96);
+    assert.ok(allJson.evaluations[1].slaDisputeRecommended);
+
+    const querySla = await fetch(
+      `${srvWithAi.baseUrl}/v1/decisions?verdictFilter=SLA_DISPUTE&sortBy=LOWEST_SCORE&limit=10`,
+      {
+        method: "GET",
+        headers: buildSignedHeaders({
+          method: "GET",
+          path: "/v1/decisions",
+          rawBody: "",
+          keyId,
+          keyBytes,
+          timestampMs: Date.now(),
+          nonce: "dec-query-sla-001"
+        })
+      }
+    );
+    assert.equal(querySla.status, 200);
+    const slaJson = await querySla.json();
+    assert.equal(slaJson.evaluations.length, 1);
+    assert.equal(slaJson.evaluations[0].slaDisputeRecommended, true);
+  } finally {
+    await srvWithAi.close();
+  }
+});
+
 
 
 

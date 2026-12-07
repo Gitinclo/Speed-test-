@@ -1,8 +1,8 @@
 # AGENTS.md — PulseNet Contributor & AI Coding Agent Handbook
 
-> **Last Updated:** `04/12/2026` (P0/P1 Production-Hardening Refresh: `2026-12-05`)  
+> **Last Updated:** `04/12/2026` (RAM/ROM Play Vitals, Room v7 & 525-File Docs Refresh: `2026-12-06`)  
 > **Application ID:** `com.aistudio.pulsenet.kxwrmq` • **Namespace:** `com.example`  
-> **Toolchain:** JDK `21.0.13.1` • Gradle `9.3.1` • AGP `9.1.1` • Kotlin `2.4.21` • KSP `2.3.5` • Room `2.7.0` • Compose BOM `2024.09.00` • OkHttp `4.10.0` • Play Billing `7.1.1` • Node.js `20` (Cloud Services)
+> **Toolchain:** JDK `21.0.13.1` • Gradle `9.3.1` • AGP `9.1.1` • Kotlin `2.4.21` • KSP `2.3.5` • Room `2.7.0` (`v7`) • Compose BOM `2024.09.00` • OkHttp `4.10.0` • Kotlinx Serialization `1.8.0` • Play Billing `7.1.1` • Node.js `20` (Cloud Services)
 
 This document is the authoritative operating contract for human contributors and AI coding agents working on **PulseNet** (`https://github.com/Gitinclo/Speed-test-`).
 
@@ -17,8 +17,9 @@ This document is the authoritative operating contract for human contributors and
 | Diagnostics Engine & Socket Lab | `app/src/main/java/com/example/data/network/NetworkDiagnosticsEngine.kt`, `ConnectivityMonitor.kt`, `domain/diagnostics/BottleneckAnalyzer.kt`, `domain/diagnostics/SocketEfficiencyAndConcurrencyModels.kt`, `ui/components/SocketEfficiencyAndConcurrencyLab.kt` | LAN gateway vs. WAN RTT isolation, dual-stack IPv4/IPv6 + CGNAT probing, multi-region latency ranking, bounded 1–32 stream concurrency sweep, and 10K–16M kernel vs. userspace socket RAM lab. |
 | Security & Privacy | `app/src/main/java/com/example/domain/security/CustomEndpointValidator.kt`, `PiiRedactor.kt`, `TelemetryIntegritySigner.kt` | Public-only IP/DNS/redirect validation, HTTPS-downgrade & cross-host redirect rejection, default-on SSID/IP/email redaction, and HMAC-SHA256 PDF & sync request signing. |
 | Domain Errors & Config | `app/src/main/java/com/example/domain/model/DomainErrorsAndConfig.kt`, `SpeedTestModels.kt`, `domain/math/SpeedMath.kt` | Sealed `NetworkDiagnosticError` and `BillingEntitlementError`, centralized `MeasurementConfig`, and pure deterministic math functions. |
-| Local Persistence (Room v6) | `app/src/main/java/com/example/data/local/PulseNetDatabase.kt`, `*Entity.kt`, `*Dao.kt`, `*Repository.kt`, `app/schemas/` | Room v6 database (`exportSchema = true`), forward-only migrations `MIGRATION_1_2`..`MIGRATION_5_6`, indexed history queries, and Preferences DataStore settings. |
-| Subscriptions & Guardrails | `app/src/main/java/com/example/domain/subscription/SubscriptionModels.kt`, `data/subscription/SubscriptionRepository.kt`, `PlayBillingClientManager.kt`, `GuardrailQuotaRepository.kt` | 9-state `SubscriptionStateMachine`, Google Play Billing 7.1.1 purchase/acknowledge/restore flow, append-only `billing_audit_ledger`, and `BuildConfig.DEBUG`-only local preview isolation. |
+| Local Persistence (Room v7) | `app/src/main/java/com/example/data/local/PulseNetDatabase.kt`, `*Entity.kt`, `*Dao.kt`, `*Repository.kt`, `app/schemas/` | Room v7 database (`exportSchema = true`, `6.json` & `7.json`), forward-only migrations `MIGRATION_1_2`..`MIGRATION_6_7`, indexed history queries, append-only `billing_audit_ledger`, hash-chained `integration_audit_ledger`, and Preferences DataStore settings. |
+| RAM, ROM & Play Vitals Engine | `app/src/main/java/com/example/data/system/MemoryAndStorageOptimizer.kt`, `domain/diagnostics/MemoryAndStorageModels.kt`, `ui/components/MemoryAndStorageVitalsCard.kt`, `data/ai/BitmapDownscaler.kt` | Process-wide `PulseNetApplication.onTrimMemory` eviction, `Mutex`-serialized Room WAL `TRUNCATE` compaction, `8 MB / 15 file` share-cache LRU pruning, `RGB_565` bitmap recycling, 16 KB page alignment, and R8 Full Mode `7.0 MB` release `classes.dex` (zero Moshi/`kotlin-reflect`). |
+| Subscriptions & Guardrails | `app/src/main/java/com/example/domain/subscription/SubscriptionModels.kt`, `data/subscription/SubscriptionRepository.kt`, `PlayBillingClientManager.kt`, `GuardrailQuotaRepository.kt` | Recurring-only subscriptions (Lifetime Pass permanently blocked), 9-state `SubscriptionStateMachine`, Google Play Billing 7.1.1 purchase/acknowledge/restore flow, append-only `billing_audit_ledger`, and `BuildConfig.DEBUG`-only local preview isolation. |
 | Exporters | `app/src/main/java/com/example/data/export/SpeedTestShareExporter.kt`, `IspEvidencePdfExporter.kt` | `FileProvider` PNG, JSON, RFC 4180 CSV, and native `PdfDocument` ISP SLA report generation with default-on PII redaction. |
 | Background Workers | `app/src/main/java/com/example/worker/` (`BackgroundMonitorScheduler.kt`, `NetworkMonitorWorker.kt`, `ScheduledSpeedWorker.kt`, `SubscriptionExpirationWorker.kt`) | WorkManager periodic probes with unmetered Wi-Fi, battery-not-low, charging, and monthly byte-cap safeguards. |
 | Compose UI | `app/src/main/java/com/example/ui/` (`PulseNetApp.kt`, `navigation/`, `screens/`, `components/`, `viewmodel/`, `theme/`) | Unidirectional Material 3 Compose UI (`StateFlow` + `collectAsStateWithLifecycle`), adaptive `NavigationBar`/`NavigationRail`, and `Modifier.testTag` coverage. |
@@ -27,8 +28,8 @@ This document is the authoritative operating contract for human contributors and
 | Optional Rust Edge Module | `cloud/edge-rust/` (`Cargo.toml`, `src/lib.rs`, `src/main.rs`, `scripts/setup-ipv6-anyip-afxdp.sh`, `README.md`) | Optional single-core speed-test edge server crate with 16-byte `ConnSlot` slabs, rotating payload slabs, IPv6 AnyIP addressing, and Linux `AF_XDP`/`smoltcp` host setup blueprint. |
 | GCP Spend Kill-Switch | `cloud/spend-killswitch/` (`index.mjs`, `lib/killswitch.mjs`, `lib/firestoreStore.mjs`, `deploy-gcp-india.sh`) | Zero-dependency Node 20 Pub/Sub `stopBilling` kill-switch (hard cap + velocity avalanche) backed by Firestore REST cold-start velocity persistence and isolated service-account provisioning script. |
 | Infrastructure & API Spec | `infra/terraform/` (`main.tf`, `variables.tf`, `outputs.tf`), `docs/openapi.yaml`, `docs/HIGH_DENSITY_EDGE_AND_COST_BLUEPRINT.md` | Declarative GCP India IaC, OpenAPI 3.1.0 API specification, and Cloud Run vs. bare-metal INR scaling blueprint. |
-| Automated Tests | `app/src/test/java/com/example/` (14 Android suites, 84 tests) + `cloud/*/test/` (2 Node suites, 14 tests) | Deterministic offline Android unit, Robolectric, Compose UI, Socket Lab, SSRF/redirect, Room `v1→v6` migrations, and cloud control-plane/kill-switch verification suites (`88.80%` Node line coverage). |
-| Governance, Audit & CI/CD | `AUDIT_REPORT.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/CLOUD_BILLING_INDIA_RUNBOOK.md`, `docs/INCIDENT_RESPONSE_RUNBOOK.md`, `.github/workflows/android-ci.yml`, `.github/workflows/cloud-cd.yml` | Full-stack engineering audit, release changelog, vulnerability policy, India billing & incident runbooks, Android CI, and Cloud CD workflows. |
+| Automated Tests | `app/src/test/java/com/example/` (19 Android suites, 121 tests) + `cloud/*/test/` (2 Node suites, 22 tests) | Deterministic offline Android unit, Robolectric, Compose UI, cold-start launch, RAM/ROM Vitals, High-Security Integrations, Socket Lab, SSRF/redirect, Room `v1→v7` migrations, and cloud control-plane/kill-switch verification suites (`90.02%` Node line coverage). |
+| Governance, Docs & CI/CD | `AUDIT_REPORT.md`, `CHANGELOG.md`, `SECURITY.md`, `pulsenet_speedtest_docs_manifest.md`, `scripts/organize_speedtest_docs.sh`, `docs/` (12 new + 25 preserved suites), `.github/workflows/` (11 workflows) | Full-stack engineering audit, 525-file documentation & template suite, idempotent RPG pruning script, India billing & incident runbooks, Android CI, Cloud CD, R8 DEX gate, and 16 KB alignment workflows. |
 
 ---
 
@@ -61,8 +62,8 @@ This document is the authoritative operating contract for human contributors and
    - Local entitlement simulation (`applyLocalPreviewTier`, test override UI in `SubscriptionPaywallScreen.kt`) MUST remain strictly gated behind `BuildConfig.DEBUG`. Never expose local tier-override toggles in `release` builds.
    - All entitlement transitions MUST route through `SubscriptionStateMachine` inside `SubscriptionRepository`, enforcing idempotency deduplication, monotonic clock ordering, and append-only `billing_audit_ledger` logging.
 
-6. **Room Database Migrations (`v1`–`v6`):**
-   - Never edit an already-applied migration (`MIGRATION_1_2` through `MIGRATION_5_6`).
+6. **Room Database Migrations (`v1`–`v7`):**
+   - Never edit an already-applied migration (`MIGRATION_1_2` through `MIGRATION_6_7`).
    - Any schema change MUST increment `@Database(version = ...)`, add a forward-only `Migration`, keep `exportSchema = true`, commit the generated JSON snapshot under `app/schemas/com.example.data.local.PulseNetDatabase/`, and add a verification test in `PulseNetHardeningAndMigrationTest.kt`.
 
 7. **Code Quality & Null Safety:**
@@ -84,8 +85,8 @@ Run these commands from the repository root before opening a PR or finalizing an
 | --- | --- | --- |
 | Zero force-unwrap check | `grep -rn '!!' app/src/main/java --exclude-dir=build \|\| echo "ZERO_FORCE_UNWRAPS"` | Same |
 | Cloud Control Plane & Kill-Switch syntax | `node --check cloud/control-plane/server.mjs cloud/control-plane/lib/*.mjs cloud/spend-killswitch/index.mjs cloud/spend-killswitch/lib/*.mjs` | Same |
-| Cloud Control Plane & Kill-Switch tests + coverage (14 tests) | `node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs` | Same |
-| Android unit, Robolectric & Room `v1→v6` tests (84 tests) | `./gradlew :app:testDebugUnitTest --console=plain` | `gradle :app:testDebugUnitTest --console=plain` |
+| Cloud Control Plane & Kill-Switch tests + coverage (22 tests) | `node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs` | Same |
+| Android unit, Robolectric & Room `v1→v7` tests (121 tests) | `./gradlew :app:testDebugUnitTest --console=plain` | `gradle :app:testDebugUnitTest --console=plain` |
 | Android Lint (Debug) | `./gradlew :app:lintDebug --console=plain` | `gradle :app:lintDebug --console=plain` |
 | Debug & Release Kotlin Compilation | `./gradlew :app:compileDebugKotlin :app:compileReleaseKotlin --console=plain` | `gradle :app:compileDebugKotlin :app:compileReleaseKotlin --console=plain` |
 | Release R8 Minification & Keep Rules | `./gradlew :app:minifyReleaseWithR8 --console=plain` | `gradle :app:minifyReleaseWithR8 --console=plain` |

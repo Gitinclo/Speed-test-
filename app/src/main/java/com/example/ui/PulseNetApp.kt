@@ -92,7 +92,8 @@ fun PulseNetApp(
             connectivityMonitor = appContainer.connectivityMonitor,
             historyRepository = appContainer.historyRepository,
             settingsRepository = appContainer.settingsRepository,
-            isForegroundRunningFlag = appContainer.isForegroundTestRunning
+            isForegroundRunningFlag = appContainer.isForegroundTestRunning,
+            decisionEvaluationRepository = appContainer.decisionEvaluationRepository
         )
     )
     val historyViewModel: HistoryViewModel = viewModel(
@@ -101,7 +102,8 @@ fun PulseNetApp(
             networkHealthRepository = appContainer.networkHealthRepository,
             settingsRepository = appContainer.settingsRepository,
             monitorScheduler = appContainer.backgroundMonitorScheduler,
-            subscriptionRepository = appContainer.subscriptionRepository
+            subscriptionRepository = appContainer.subscriptionRepository,
+            decisionEvaluationRepository = appContainer.decisionEvaluationRepository
         )
     )
     val diagnosticsViewModel: DiagnosticsViewModel = viewModel(
@@ -326,6 +328,8 @@ fun PulseNetApp(
                         val settings by speedTestViewModel.settings.collectAsStateWithLifecycle()
                         val recentRecords by speedTestViewModel.recentRecords.collectAsStateWithLifecycle()
                         val showMetered by speedTestViewModel.showMeteredWarning.collectAsStateWithLifecycle()
+                        val decisionsByRecordId by speedTestViewModel.decisionsByRecordId.collectAsStateWithLifecycle()
+                        val decisionScoringState by speedTestViewModel.decisionScoringState.collectAsStateWithLifecycle()
 
                         TestDashboardScreen(
                             uiState = uiState,
@@ -364,6 +368,16 @@ fun PulseNetApp(
                                 )
                                 navigateToTab(PulseNetRoute.Copilot)
                             },
+                            onAiDraftIspTicket = { record ->
+                                aiCopilotViewModel.openTicketDrafterForRecord(
+                                    record = record,
+                                    sourceLabel = "Test Dashboard SLA Dispute"
+                                )
+                                navigateToTab(PulseNetRoute.Copilot)
+                            },
+                            decisionsByRecordId = decisionsByRecordId,
+                            decisionScoringState = decisionScoringState,
+                            onScoreRecordWithGemini = speedTestViewModel::scoreRecordWithGemini,
                             entitlement = entitlement,
                             onOpenPaywall = openPaywall
                         )
@@ -457,7 +471,10 @@ fun PulseNetApp(
                                     sourceLabel = "History Record"
                                 )
                                 navigateToTab(PulseNetRoute.Copilot)
-                            }
+                            },
+                            onSelectVerdictFilter = historyViewModel::selectVerdictFilter,
+                            onSelectSort = historyViewModel::selectSort,
+                            onScoreRecordWithGemini = historyViewModel::scoreRecordWithGemini
                         )
                     }
 

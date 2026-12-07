@@ -22,3 +22,14 @@ output "tls13_pqc_ssl_policy_id" {
   description = "GCP SSL policy enforcing TLS 1.3 minimum for edge HTTPS termination with hybrid PQC (X25519MLKEM768)."
   value       = google_compute_ssl_policy.pulsenet_pqc_tls13.id
 }
+
+output "cloudsql_connection_name" {
+  description = "Cloud SQL for PostgreSQL connection name when enable_cloudsql_postgres = true."
+  value       = var.enable_cloudsql_postgres ? google_sql_database_instance.pulsenet_postgres[0].connection_name : null
+}
+
+output "gemini_decisions_secret_id" {
+  description = "Secret Manager secret ID holding the server-side Gemini Decisions API key."
+  value       = google_secret_manager_secret.gemini_decisions_api_key.secret_id
+}
+

@@ -9,10 +9,15 @@ import {
   decryptTelemetryEnvelope,
   encryptTelemetryEnvelope
 } from "./lib/envelopeCrypto.mjs";
+import {
+  evaluateCalibratedRubric,
+  evaluateWithGeminiDecisionsApi
+} from "./lib/decisionEngine.mjs";
 import { FirestoreRestControlPlaneStore } from "./lib/firestoreStore.mjs";
 import { TenantIntegrationsEngine } from "./lib/integrationsEngine.mjs";
 import { createStructuredLogger } from "./lib/logger.mjs";
 import { GoogleOidcVerifier } from "./lib/oidc.mjs";
+import { PostgresControlPlaneStore } from "./lib/postgresStore.mjs";
 import {
   SlidingWindowRateLimiter,
   constantTimeEqualHex,
@@ -43,10 +48,15 @@ export function createControlPlaneStore({
   projectId = process.env.GCP_PROJECT_ID ?? "",
   firestoreCollectionPrefix = process.env.FIRESTORE_COLLECTION_PREFIX ?? "",
   firestoreDatabaseId = process.env.FIRESTORE_DATABASE_ID ?? "(default)",
+  postgresQuery = null,
   initialDeviceKeys = null,
   tokenProvider,
-  fetchImpl
+  fetchImpl,
+  nowProvider
 } = {}) {
+  if (typeof postgresQuery === "function") {
+    return new PostgresControlPlaneStore({ query: postgresQuery, nowProvider });
+  }
   const cleanProject = String(projectId ?? "").trim();
   const cleanPrefix = String(firestoreCollectionPrefix ?? "").trim();
   if (cleanProject && cleanPrefix) {
@@ -151,14 +161,19 @@ export function createControlPlaneServer(options = {}) {
       silent: Boolean(options.silentLogs)
     });
 
+  const geminiApiKey = options.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "";
+  const decisionsFetchImpl = options.decisionsFetchImpl ?? options.fetchImpl ?? globalThis.fetch;
+
   const store =
     options.store ??
     createControlPlaneStore({
       projectId: options.projectId,
       firestoreCollectionPrefix: options.firestoreCollectionPrefix,
+      postgresQuery: options.postgresQuery ?? null,
       initialDeviceKeys: options.registeredDeviceKeys ?? null,
       tokenProvider: options.tokenProvider,
-      fetchImpl: options.fetchImpl
+      fetchImpl: options.fetchImpl,
+      nowProvider
     });
 
   const oidcVerifier =
@@ -193,7 +208,11 @@ export function createControlPlaneServer(options = {}) {
     });
 
   const storageBackend =
-    store instanceof FirestoreRestControlPlaneStore ? "firestore-rest" : "in-memory";
+    store instanceof PostgresControlPlaneStore
+      ? "postgresql"
+      : store instanceof FirestoreRestControlPlaneStore
+        ? "firestore-rest"
+        : "in-memory";
   const rtdnAuthMode = oidcVerifier.isConfigured()
     ? "google-oidc-jwt"
     : rtdnWebhookToken
@@ -677,6 +696,137 @@ export function createControlPlaneServer(options = {}) {
           duplicate: Boolean(outcome.duplicate)
         });
         return sendJson(res, 200, requestId, outcome);
+      }
+
+      if (method === "POST" && path === "/v1/decisions/evaluate") {
+        const bodyResult = await readBodyWithLimit(req, maxBodyBytes);
+        if (!bodyResult.ok) {
+          return sendJson(res, bodyResult.status, requestId, { error: bodyResult.reason });
+        }
+        const rawBody = bodyResult.body;
+
+        const keyIdHeader = String(req.headers["x-pulsenet-key-id"] ?? "").trim();
+        const quota = rateLimiter.consume(keyIdHeader || "unknown", nowProvider());
+        if (!quota.allowed) {
+          res.setHeader("Retry-After", String(quota.retryAfterSeconds));
+          return sendJson(res, 429, requestId, {
+            error: "Per-device control-plane rate limit exceeded.",
+            retryAfterSeconds: quota.retryAfterSeconds
+          });
+        }
+
+        const auth = await verifySignedDeviceRequest({
+          headers: req.headers,
+          method,
+          path,
+          rawBody,
+          store,
+          requireRegisteredDeviceKeys,
+          replayWindowMs,
+          nowMs: nowProvider()
+        });
+        if (!auth.ok) {
+          logger.warn("decision_evaluate_rejected", { requestId, status: auth.status, reason: auth.reason });
+          return sendJson(res, auth.status, requestId, { error: auth.reason });
+        }
+
+        let body;
+        try {
+          body = JSON.parse(rawBody);
+        } catch {
+          return sendJson(res, 400, requestId, { error: "Invalid JSON request body." });
+        }
+
+        const rawRecord = body?.record;
+        if (!rawRecord || typeof rawRecord !== "object") {
+          return sendJson(res, 400, requestId, { error: "Missing 'record' telemetry payload." });
+        }
+
+        const promisedDownloadMbps = Number(body.promisedDownloadMbps ?? 100) || 100;
+        const slaThresholdPercent = Number(body.slaThresholdPercent ?? 70) || 70;
+        const requireAi = Boolean(body.requireAi);
+        const useGemini = Boolean(geminiApiKey) && body.useAi !== false;
+
+        let evaluation;
+        if (useGemini || requireAi) {
+          const aiResult = await evaluateWithGeminiDecisionsApi({
+            rawRecord,
+            promisedDownloadMbps,
+            slaThresholdPercent,
+            apiKey: geminiApiKey,
+            fetchImpl: decisionsFetchImpl,
+            nowMs: nowProvider()
+          });
+          if (!aiResult.ok) {
+            return sendJson(res, aiResult.status, requestId, { error: aiResult.error });
+          }
+          evaluation = aiResult.evaluation;
+        } else {
+          try {
+            evaluation = evaluateCalibratedRubric(rawRecord, {
+              promisedDownloadMbps,
+              slaThresholdPercent,
+              nowMs: nowProvider()
+            });
+          } catch (err) {
+            return sendJson(res, 400, requestId, { error: err.message });
+          }
+        }
+
+        if (typeof store.saveDecisionEvaluation === "function") {
+          await store.saveDecisionEvaluation(auth.keyId, evaluation);
+        }
+
+        return sendJson(res, 200, requestId, {
+          region: `${region} (Mumbai)`,
+          storageBackend,
+          evaluation,
+          remainingWindowQuota: quota.remaining
+        });
+      }
+
+      if (method === "GET" && path === "/v1/decisions") {
+        const keyIdHeader = String(req.headers["x-pulsenet-key-id"] ?? "").trim();
+        const quota = rateLimiter.consume(keyIdHeader || "unknown", nowProvider());
+        if (!quota.allowed) {
+          res.setHeader("Retry-After", String(quota.retryAfterSeconds));
+          return sendJson(res, 429, requestId, {
+            error: "Per-device control-plane rate limit exceeded.",
+            retryAfterSeconds: quota.retryAfterSeconds
+          });
+        }
+
+        const auth = await verifySignedDeviceRequest({
+          headers: req.headers,
+          method,
+          path,
+          rawBody: "",
+          store,
+          requireRegisteredDeviceKeys,
+          replayWindowMs,
+          nowMs: nowProvider()
+        });
+        if (!auth.ok) {
+          logger.warn("decision_query_rejected", { requestId, status: auth.status, reason: auth.reason });
+          return sendJson(res, auth.status, requestId, { error: auth.reason });
+        }
+
+        const verdictFilter = String(reqUrl.searchParams.get("verdictFilter") ?? "ALL");
+        const sortBy = String(reqUrl.searchParams.get("sortBy") ?? "NEWEST");
+        const limit = Math.max(1, Math.min(200, Number(reqUrl.searchParams.get("limit") ?? "50") || 50));
+        const evaluations =
+          typeof store.queryDecisionEvaluations === "function"
+            ? await store.queryDecisionEvaluations(auth.keyId, { verdictFilter, sortBy, limit })
+            : [];
+
+        return sendJson(res, 200, requestId, {
+          region: `${region} (Mumbai)`,
+          storageBackend,
+          verdictFilter: verdictFilter.toUpperCase(),
+          sortBy: sortBy.toUpperCase(),
+          evaluations,
+          remainingWindowQuota: quota.remaining
+        });
       }
 
       if (path.startsWith("/v1/integrations/")) {

@@ -400,5 +400,37 @@
     <string name="pdf_vault_saved_toast">PDF Evidence Report signed and synced to your Firebase Cloud Vault.</string>
     <string name="pdf_vault_deleted_toast">Removed PDF report from Cloud Vault.</string>
     <string name="cd_delete_cloud_pdf">Delete PDF report from cloud vault</string>
+
+    <!-- Sort, Score & Decide Engine & History SQL Triage -->
+    <string name="decision_card_title">SORT, SCORE &amp; DECIDE VERDICT</string>
+    <string name="decision_source_local">Calibrated Rubric</string>
+    <string name="decision_source_gemini">Gemini AI</string>
+    <string name="decision_score_suffix">/100</string>
+    <string name="decision_confidence_fmt">Confidence %1$d%%</string>
+    <string name="decision_yes">YES</string>
+    <string name="decision_no">NO</string>
+    <string name="decision_check_gaming">Gaming</string>
+    <string name="decision_check_calls">Video Calls</string>
+    <string name="decision_check_4k">4K Stream</string>
+    <string name="decision_check_sla">SLA Dispute</string>
+    <string name="decision_sla_flag_short">SLA Dispute</string>
+    <string name="decision_action_verify_ai">Score with Gemini AI</string>
+    <string name="decision_action_rescore_ai">Re-Score with Gemini AI</string>
+    <string name="decision_action_scoring">Scoring with Gemini…</string>
+    <string name="decision_action_draft_ticket">Draft ISP Ticket</string>
+    <string name="decision_sla_callout">SLA shortfall or severe queue degradation detected — ticket escalation recommended.</string>
+    <string name="cd_decision_score_gauge">Calibrated network quality score gauge out of 100</string>
+    <string name="history_sort_label">Sort</string>
+    <string name="history_sort_newest">Newest</string>
+    <string name="history_sort_highest_score">Highest Score</string>
+    <string name="history_sort_lowest_score">Lowest Score</string>
+    <string name="history_sort_fastest">Fastest Down</string>
+    <string name="history_verdict_all">All Verdicts</string>
+    <string name="history_verdict_gaming">Gaming Ready</string>
+    <string name="history_verdict_calls">Calls Ready</string>
+    <string name="history_verdict_4k">4K Ready</string>
+    <string name="history_verdict_sla">SLA Dispute</string>
+    <string name="history_verdict_sla_count_fmt">SLA Dispute (%1$d)</string>
 </resources>
+
 

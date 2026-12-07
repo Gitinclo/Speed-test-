@@ -63,6 +63,9 @@ import com.example.R
 import com.example.data.export.IspEvidencePdfExporter
 import com.example.data.export.SpeedTestShareExporter
 import com.example.data.network.BackendEndpoints
+import com.example.domain.ai.CalibratedRubricEvaluator
+import com.example.domain.ai.DecisionScoringUiState
+import com.example.domain.ai.NetworkDecisionEvaluation
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BufferbloatGrade
 import com.example.domain.model.HttpProtocolPreference
@@ -79,6 +82,7 @@ import com.example.ui.components.AppReadinessCard
 import com.example.ui.components.BufferbloatCard
 import com.example.ui.components.ChartActiveSeries
 import com.example.ui.components.ContextualUpgradeBanner
+import com.example.ui.components.DecisionVerdictCard
 import com.example.ui.components.MeasurementTruthCard
 import com.example.ui.components.MetricTriadRow
 import com.example.ui.components.NetworkContextCard
@@ -124,6 +128,10 @@ fun TestDashboardScreen(
     onUpdateProProfile: ((ServerRegion, TestMode, Int, Boolean, HttpProtocolPreference, Boolean) -> Unit)? = null,
     onNavigateToDiagnostics: (() -> Unit)? = null,
     onAiAnalyzeRecord: ((SpeedTestRecord) -> Unit)? = null,
+    onAiDraftIspTicket: ((SpeedTestRecord) -> Unit)? = null,
+    decisionsByRecordId: Map<Long, NetworkDecisionEvaluation> = emptyMap(),
+    decisionScoringState: DecisionScoringUiState = DecisionScoringUiState.Idle,
+    onScoreRecordWithGemini: ((SpeedTestRecord) -> Unit)? = null,
     entitlement: EntitlementState = EntitlementState(),
     onOpenPaywall: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -463,6 +471,18 @@ fun TestDashboardScreen(
                         isMeasuringLoaded = isMeasuringLoaded
                     )
                     if (shareableRecord != null && !uiState.isRunning) {
+                        val activeDecision = decisionsByRecordId[shareableRecord.id]
+                            ?: CalibratedRubricEvaluator.evaluate(
+                                record = shareableRecord,
+                                promisedDownloadMbps = settings.ispPromisedDownloadMbps,
+                                slaThresholdPercent = settings.slaAlertThresholdPercent
+                            )
+                        DecisionVerdictCard(
+                            evaluation = activeDecision,
+                            scoringState = decisionScoringState,
+                            onScoreWithGemini = onScoreRecordWithGemini?.let { handler -> { handler(shareableRecord) } },
+                            onDraftIspTicket = onAiDraftIspTicket?.let { handler -> { handler(shareableRecord) } }
+                        )
                         if (shouldShowContextualUpgrade) {
                             ContextualUpgradeBanner(
                                 title = stringResource(R.string.pro_dashboard_banner_title),
@@ -581,6 +601,19 @@ fun TestDashboardScreen(
                             isMeasuringLoaded = isMeasuringLoaded
                         )
                         if (shareableRecord != null && !uiState.isRunning) {
+                            val activeDecision = decisionsByRecordId[shareableRecord.id]
+                                ?: CalibratedRubricEvaluator.evaluate(
+                                    record = shareableRecord,
+                                    promisedDownloadMbps = settings.ispPromisedDownloadMbps,
+                                    slaThresholdPercent = settings.slaAlertThresholdPercent
+                                )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            DecisionVerdictCard(
+                                evaluation = activeDecision,
+                                scoringState = decisionScoringState,
+                                onScoreWithGemini = onScoreRecordWithGemini?.let { handler -> { handler(shareableRecord) } },
+                                onDraftIspTicket = onAiDraftIspTicket?.let { handler -> { handler(shareableRecord) } }
+                            )
                             if (shouldShowContextualUpgrade) {
                                 Spacer(modifier = Modifier.height(12.dp))
                                 ContextualUpgradeBanner(

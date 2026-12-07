@@ -3,12 +3,15 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.DecisionEvaluationRepository
 import com.example.data.local.HistoryRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.network.BackendEndpoints
 import com.example.data.network.ConnectivityMonitor
 import com.example.data.network.NetworkSwitchSignal
 import com.example.data.network.SpeedTestEngine
+import com.example.domain.ai.DecisionScoringUiState
+import com.example.domain.ai.NetworkDecisionEvaluation
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.EdgeMetadata
 import com.example.domain.model.HttpProtocolPreference
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,7 +41,8 @@ class SpeedTestViewModel(
     private val connectivityMonitor: ConnectivityMonitor,
     private val historyRepository: HistoryRepository,
     private val settingsRepository: SettingsRepository,
-    private val isForegroundRunningFlag: AtomicBoolean
+    private val isForegroundRunningFlag: AtomicBoolean,
+    private val decisionEvaluationRepository: DecisionEvaluationRepository? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow.stateIn(
@@ -52,6 +57,17 @@ class SpeedTestViewModel(
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = emptyList()
         )
+
+    val decisionsByRecordId: StateFlow<Map<Long, NetworkDecisionEvaluation>> =
+        (decisionEvaluationRepository?.observeEvaluationsMap() ?: flowOf(emptyMap()))
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                initialValue = emptyMap()
+            )
+
+    private val _decisionScoringState = MutableStateFlow<DecisionScoringUiState>(DecisionScoringUiState.Idle)
+    val decisionScoringState: StateFlow<DecisionScoringUiState> = _decisionScoringState.asStateFlow()
 
     private val _uiState = MutableStateFlow<SpeedTestUiState>(
         SpeedTestUiState.Idle(
@@ -450,10 +466,20 @@ class SpeedTestViewModel(
                     } else {
                         0L
                     }
+                    val savedRecord = record.copy(id = savedId)
+                    if (savedId > 0L && decisionEvaluationRepository != null) {
+                        runCatching {
+                            decisionEvaluationRepository.ensureBaselineEvaluation(
+                                record = savedRecord,
+                                promisedDownloadMbps = activeSettings.ispPromisedDownloadMbps,
+                                slaThresholdPercent = activeSettings.slaAlertThresholdPercent
+                            )
+                        }
+                    }
                     _uiState.value = SpeedTestUiState.Completed(
                         networkEnv = connectivityMonitor.snapshot(),
                         edgeMetadata = meta,
-                        record = record.copy(id = savedId),
+                        record = savedRecord,
                         downloadSamples = downloadOutcome.samples,
                         uploadSamples = uploadOutcome.samples,
                         savedToHistory = activeSettings.saveHistoryEnabled
@@ -518,13 +544,37 @@ class SpeedTestViewModel(
         }
     }
 
+    fun scoreRecordWithGemini(record: SpeedTestRecord) {
+        val repo = decisionEvaluationRepository ?: return
+        viewModelScope.launch {
+            _decisionScoringState.value = DecisionScoringUiState.Loading(record.id)
+            try {
+                val activeSettings = settingsRepository.getCurrentSettings()
+                repo.evaluateWithGeminiAi(
+                    record = record,
+                    promisedDownloadMbps = activeSettings.ispPromisedDownloadMbps,
+                    slaThresholdPercent = activeSettings.slaAlertThresholdPercent
+                )
+                _decisionScoringState.value = DecisionScoringUiState.Idle
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _decisionScoringState.value = DecisionScoringUiState.Error(
+                    recordId = record.id,
+                    message = e.message ?: "Unable to verify decision with Gemini AI right now."
+                )
+            }
+        }
+    }
+
     companion object {
         fun factory(
             engine: SpeedTestEngine,
             connectivityMonitor: ConnectivityMonitor,
             historyRepository: HistoryRepository,
             settingsRepository: SettingsRepository,
-            isForegroundRunningFlag: AtomicBoolean
+            isForegroundRunningFlag: AtomicBoolean,
+            decisionEvaluationRepository: DecisionEvaluationRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -533,7 +583,8 @@ class SpeedTestViewModel(
                     connectivityMonitor = connectivityMonitor,
                     historyRepository = historyRepository,
                     settingsRepository = settingsRepository,
-                    isForegroundRunningFlag = isForegroundRunningFlag
+                    isForegroundRunningFlag = isForegroundRunningFlag,
+                    decisionEvaluationRepository = decisionEvaluationRepository
                 ) as T
             }
         }

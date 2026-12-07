@@ -108,6 +108,7 @@ export class ControlPlaneStore {
       }
     }
     this.telemetryByDevice = new Map(); // deviceKeyId -> Map<timestampMillis, record>
+    this.decisionsByDevice = new Map(); // deviceKeyId -> Map<timestampMillis, evaluation>
     this.rtdnProcessedIds = new Set();  // messageId deduplication
     this.entitlementsByTokenHash = new Map(); // purchaseTokenHash -> entitlement record
     this.seenNonces = new Map(); // `${keyId}:${nonce}` -> expiresAtMs
@@ -244,5 +245,53 @@ export class ControlPlaneStore {
 
   async getAuthoritativeEntitlement(purchaseTokenHash) {
     return normalizeAuthoritativeEntitlement(this.entitlementsByTokenHash.get(purchaseTokenHash) ?? null);
+  }
+
+  async saveDecisionEvaluation(deviceKeyId, evaluation) {
+    let deviceMap = this.decisionsByDevice.get(deviceKeyId);
+    if (!deviceMap) {
+      deviceMap = new Map();
+      this.decisionsByDevice.set(deviceKeyId, deviceMap);
+    }
+    deviceMap.set(Number(evaluation.recordTimestampMillis), { ...evaluation });
+    if (deviceMap.size > this.maxRecordsPerDevice) {
+      const sortedKeys = Array.from(deviceMap.keys()).sort((a, b) => a - b);
+      const overflow = deviceMap.size - this.maxRecordsPerDevice;
+      for (let i = 0; i < overflow; i += 1) {
+        deviceMap.delete(sortedKeys[i]);
+      }
+    }
+    return evaluation;
+  }
+
+  async queryDecisionEvaluations(
+    deviceKeyId,
+    { verdictFilter = "ALL", sortBy = "NEWEST", limit = 50 } = {}
+  ) {
+    const deviceMap = this.decisionsByDevice.get(deviceKeyId);
+    if (!deviceMap) return [];
+    const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50));
+    const filterKey = String(verdictFilter ?? "ALL").toUpperCase();
+    const sortKey = String(sortBy ?? "NEWEST").toUpperCase();
+
+    let list = Array.from(deviceMap.values());
+    if (filterKey === "GAMING_READY") {
+      list = list.filter((e) => e.gamingReady);
+    } else if (filterKey === "CALLS_READY") {
+      list = list.filter((e) => e.videoCallReady);
+    } else if (filterKey === "STREAMING_4K_READY") {
+      list = list.filter((e) => e.streaming4kReady);
+    } else if (filterKey === "SLA_DISPUTE") {
+      list = list.filter((e) => e.slaDisputeRecommended);
+    }
+
+    if (sortKey === "HIGHEST_SCORE") {
+      list.sort((a, b) => b.overallScore - a.overallScore || b.evaluatedAtMillis - a.evaluatedAtMillis);
+    } else if (sortKey === "LOWEST_SCORE") {
+      list.sort((a, b) => a.overallScore - b.overallScore || b.evaluatedAtMillis - a.evaluatedAtMillis);
+    } else {
+      list.sort((a, b) => b.evaluatedAtMillis - a.evaluatedAtMillis || b.recordTimestampMillis - a.recordTimestampMillis);
+    }
+    return list.slice(0, safeLimit);
   }
 }

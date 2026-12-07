@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -73,12 +74,19 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.export.IspEvidencePdfExporter
 import com.example.data.export.SpeedTestShareExporter
+import com.example.domain.ai.CalibratedRubricEvaluator
+import com.example.domain.ai.DecisionScoringUiState
+import com.example.domain.ai.HistorySortOption
+import com.example.domain.ai.HistoryVerdictFilter
+import com.example.domain.ai.NetworkDecisionEvaluation
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.NetworkHealthLog
 import com.example.domain.model.SpeedTestRecord
 import com.example.domain.model.SpeedUnit
+import com.example.ui.components.CompactDecisionBadgeRow
 import com.example.ui.components.ContextualUpgradeBanner
+import com.example.ui.components.DecisionVerdictCard
 import com.example.ui.components.IspSlaComplianceCard
 import com.example.ui.components.ShareReportBottomSheet
 import kotlinx.coroutines.launch
@@ -112,6 +120,9 @@ fun HistoryScreen(
     onOpenPaywall: () -> Unit = {},
     onAiAnalyzeRecord: ((SpeedTestRecord) -> Unit)? = null,
     onAiDraftIspTicket: ((SpeedTestRecord) -> Unit)? = null,
+    onSelectVerdictFilter: (HistoryVerdictFilter) -> Unit = {},
+    onSelectSort: (HistorySortOption) -> Unit = {},
+    onScoreRecordWithGemini: ((SpeedTestRecord) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
@@ -204,6 +215,20 @@ fun HistoryScreen(
                 onSelectFilter = onSelectFilter
             )
 
+            if (uiState.selectedFilter != HistoryFilter.WIFI_HEALTH) {
+                Spacer(modifier = Modifier.height(6.dp))
+                VerdictFilterChipBar(
+                    selectedVerdictFilter = uiState.selectedVerdictFilter,
+                    slaDisputeCount = uiState.slaDisputeCount,
+                    onSelectVerdictFilter = onSelectVerdictFilter
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                SortChipBar(
+                    selectedSort = uiState.selectedSort,
+                    onSelectSort = onSelectSort
+                )
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             if (uiState.selectedFilter == HistoryFilter.WIFI_HEALTH) {
@@ -267,8 +292,15 @@ fun HistoryScreen(
                         modifier = Modifier.weight(1.2f)
                     ) {
                         items(uiState.records, key = { it.id }) { record ->
+                            val decision = uiState.decisionsByRecordId[record.id]
+                                ?: CalibratedRubricEvaluator.evaluate(
+                                    record = record,
+                                    promisedDownloadMbps = uiState.ispPromisedDownloadMbps,
+                                    slaThresholdPercent = uiState.slaAlertThresholdPercent
+                                )
                             HistoryRecordCard(
                                 record = record,
+                                decision = decision,
                                 speedUnit = uiState.speedUnit,
                                 unitStr = unitStr,
                                 onClick = { selectedRecord = record },
@@ -289,6 +321,12 @@ fun HistoryScreen(
 
                     val activeDetail = selectedRecord ?: uiState.records.firstOrNull()
                     if (activeDetail != null) {
+                        val detailDecision = uiState.decisionsByRecordId[activeDetail.id]
+                            ?: CalibratedRubricEvaluator.evaluate(
+                                record = activeDetail,
+                                promisedDownloadMbps = uiState.ispPromisedDownloadMbps,
+                                slaThresholdPercent = uiState.slaAlertThresholdPercent
+                            )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -299,6 +337,8 @@ fun HistoryScreen(
                         ) {
                             RecordDetailContent(
                                 record = activeDetail,
+                                decision = detailDecision,
+                                scoringState = uiState.scoringState,
                                 speedUnit = uiState.speedUnit,
                                 unitStr = unitStr,
                                 onShare = { shareTargetRecord = activeDetail },
@@ -306,6 +346,7 @@ fun HistoryScreen(
                                     onDeleteRecord(activeDetail.id)
                                     selectedRecord = null
                                 },
+                                onScoreWithGemini = onScoreRecordWithGemini?.let { handler -> { handler(activeDetail) } },
                                 onAiAnalyze = onAiAnalyzeRecord?.let { handler -> { handler(activeDetail) } },
                                 onAiDraftTicket = onAiDraftIspTicket?.let { handler -> { handler(activeDetail) } }
                             )
@@ -321,8 +362,15 @@ fun HistoryScreen(
                         .weight(1f)
                 ) {
                     items(uiState.records, key = { it.id }) { record ->
+                        val decision = uiState.decisionsByRecordId[record.id]
+                            ?: CalibratedRubricEvaluator.evaluate(
+                                record = record,
+                                promisedDownloadMbps = uiState.ispPromisedDownloadMbps,
+                                slaThresholdPercent = uiState.slaAlertThresholdPercent
+                            )
                         HistoryRecordCard(
                             record = record,
+                            decision = decision,
                             speedUnit = uiState.speedUnit,
                             unitStr = unitStr,
                             onClick = { selectedRecord = record },
@@ -347,6 +395,12 @@ fun HistoryScreen(
 
     val sheetRecord = selectedRecord
     if (sheetRecord != null) {
+        val sheetDecision = uiState.decisionsByRecordId[sheetRecord.id]
+            ?: CalibratedRubricEvaluator.evaluate(
+                record = sheetRecord,
+                promisedDownloadMbps = uiState.ispPromisedDownloadMbps,
+                slaThresholdPercent = uiState.slaAlertThresholdPercent
+            )
         ModalBottomSheet(
             onDismissRequest = { selectedRecord = null },
             containerColor = SurfaceBase,
@@ -360,6 +414,8 @@ fun HistoryScreen(
             ) {
                 RecordDetailContent(
                     record = sheetRecord,
+                    decision = sheetDecision,
+                    scoringState = uiState.scoringState,
                     speedUnit = uiState.speedUnit,
                     unitStr = unitStr,
                     onShare = {
@@ -369,6 +425,9 @@ fun HistoryScreen(
                     onDelete = {
                         onDeleteRecord(sheetRecord.id)
                         selectedRecord = null
+                    },
+                    onScoreWithGemini = onScoreRecordWithGemini?.let { handler ->
+                        { handler(sheetRecord) }
                     },
                     onAiAnalyze = onAiAnalyzeRecord?.let { handler ->
                         {
@@ -529,6 +588,103 @@ private fun FilterChipBar(
 }
 
 @Composable
+private fun VerdictFilterChipBar(
+    selectedVerdictFilter: HistoryVerdictFilter,
+    slaDisputeCount: Int,
+    onSelectVerdictFilter: (HistoryVerdictFilter) -> Unit
+) {
+    val slaLabel = if (slaDisputeCount > 0) {
+        stringResource(R.string.history_verdict_sla_count_fmt, slaDisputeCount)
+    } else {
+        stringResource(R.string.history_verdict_sla)
+    }
+    val items = listOf(
+        HistoryVerdictFilter.ALL to stringResource(R.string.history_verdict_all),
+        HistoryVerdictFilter.GAMING_READY to stringResource(R.string.history_verdict_gaming),
+        HistoryVerdictFilter.CALLS_READY to stringResource(R.string.history_verdict_calls),
+        HistoryVerdictFilter.STREAMING_4K_READY to stringResource(R.string.history_verdict_4k),
+        HistoryVerdictFilter.SLA_DISPUTE to slaLabel
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+    ) {
+        items.forEach { (verdict, label) ->
+            val selected = selectedVerdictFilter == verdict
+            val isSla = verdict == HistoryVerdictFilter.SLA_DISPUTE
+            val selectedAccent = if (isSla) SignalCoral else SignalEmerald
+            FilterChip(
+                selected = selected,
+                onClick = { onSelectVerdictFilter(verdict) },
+                label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = SurfaceBase,
+                    labelColor = SlateMuted,
+                    selectedContainerColor = selectedAccent.copy(alpha = 0.16f),
+                    selectedLabelColor = selectedAccent
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    borderColor = GraphiteBorder,
+                    selectedBorderColor = selectedAccent.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier.testTag("history_verdict_${verdict.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortChipBar(
+    selectedSort: HistorySortOption,
+    onSelectSort: (HistorySortOption) -> Unit
+) {
+    val items = listOf(
+        HistorySortOption.NEWEST to stringResource(R.string.history_sort_newest),
+        HistorySortOption.HIGHEST_SCORE to stringResource(R.string.history_sort_highest_score),
+        HistorySortOption.LOWEST_SCORE to stringResource(R.string.history_sort_lowest_score),
+        HistorySortOption.FASTEST_DOWNLOAD to stringResource(R.string.history_sort_fastest)
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+    ) {
+        Text(
+            text = stringResource(R.string.history_sort_label),
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMuted
+        )
+        items.forEach { (sortOption, label) ->
+            val selected = selectedSort == sortOption
+            FilterChip(
+                selected = selected,
+                onClick = { onSelectSort(sortOption) },
+                label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = SurfaceBase,
+                    labelColor = SlateMuted,
+                    selectedContainerColor = CardSubtle,
+                    selectedLabelColor = ElectricCyan
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    borderColor = GraphiteBorder,
+                    selectedBorderColor = ElectricCyan.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier.testTag("history_sort_${sortOption.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
 private fun SummaryAveragesStrip(
     uiState: HistoryUiState,
     unitStr: String
@@ -594,6 +750,7 @@ private fun SummaryItem(
 @Composable
 private fun HistoryRecordCard(
     record: SpeedTestRecord,
+    decision: NetworkDecisionEvaluation,
     speedUnit: SpeedUnit,
     unitStr: String,
     onClick: () -> Unit,
@@ -764,16 +921,21 @@ private fun HistoryRecordCard(
                 }
             }
         }
+        Spacer(modifier = Modifier.height(8.dp))
+        CompactDecisionBadgeRow(evaluation = decision)
     }
 }
 
 @Composable
 private fun RecordDetailContent(
     record: SpeedTestRecord,
+    decision: NetworkDecisionEvaluation,
+    scoringState: DecisionScoringUiState,
     speedUnit: SpeedUnit,
     unitStr: String,
     onShare: () -> Unit,
     onDelete: () -> Unit,
+    onScoreWithGemini: (() -> Unit)? = null,
     onAiAnalyze: (() -> Unit)? = null,
     onAiDraftTicket: (() -> Unit)? = null
 ) {
@@ -793,7 +955,10 @@ private fun RecordDetailContent(
     val dateFormatted = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
         .format(Date(record.timestampMillis))
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.verticalScroll(rememberScrollState())
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -834,6 +999,12 @@ private fun RecordDetailContent(
                 }
             }
         }
+        DecisionVerdictCard(
+            evaluation = decision,
+            scoringState = scoringState,
+            onScoreWithGemini = onScoreWithGemini,
+            onDraftIspTicket = onAiDraftTicket
+        )
         DetailRow("Timestamp", dateFormatted)
         DetailRow("Download", "$down $unitStr")
         DetailRow("Upload", "$up $unitStr")

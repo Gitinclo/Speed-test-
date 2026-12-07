@@ -242,7 +242,7 @@ paths:
                 type: object
                 properties:
                   region: { type: string }
-                  storageBackend: { type: string, enum: [firestore-rest, in-memory] }
+                  storageBackend: { type: string, enum: [postgresql, firestore-rest, in-memory] }
                   rtdnAuthMode: { type: string, enum: [google-oidc-jwt, static-bearer, unconfigured] }
                   activeConnections: { type: integer }
                   peakConnections: { type: integer }
@@ -577,4 +577,73 @@ paths:
       responses:
         "200":
           description: Hash-chained audit trail with chainVerified integrity status
+  /v1/decisions/evaluate:
+    post:
+      summary: Score, categorize, and decide readiness and ISP SLA triage via Gemini Decisions (gemini-decision-1) or calibrated rubric
+      security:
+        - DeviceHmacHeaders: []
+      parameters:
+        - $ref: '#/components/parameters/KeyIdHeader'
+        - $ref: '#/components/parameters/TimestampHeader'
+        - $ref: '#/components/parameters/NonceHeader'
+        - $ref: '#/components/parameters/BodyShaHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [record]
+              properties:
+                record: { $ref: '#/components/schemas/TelemetryRecord' }
+                promisedDownloadMbps: { type: number, default: 100 }
+                slaThresholdPercent: { type: integer, default: 70 }
+                useAi: { type: boolean, default: true }
+                requireAi: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Calibrated or Gemini Decisions API scorecard persisted for device
+        "400":
+          description: Invalid telemetry record payload
+        "401":
+          description: Unauthorized or unregistered device HMAC key
+        "429":
+          description: Per-device rate limit exceeded
+        "503":
+          description: requireAi requested but server GEMINI_API_KEY is unconfigured
+  /v1/decisions:
+    get:
+      summary: Query persisted device decision evaluations with SQL verdict filtering and score sorting
+      security:
+        - DeviceHmacHeaders: []
+      parameters:
+        - $ref: '#/components/parameters/KeyIdHeader'
+        - $ref: '#/components/parameters/TimestampHeader'
+        - $ref: '#/components/parameters/NonceHeader'
+        - $ref: '#/components/parameters/BodyShaHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+        - name: verdictFilter
+          in: query
+          schema:
+            type: string
+            enum: [ALL, GAMING_READY, CALLS_READY, STREAMING_4K_READY, SLA_DISPUTE]
+            default: ALL
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [NEWEST, HIGHEST_SCORE, LOWEST_SCORE]
+            default: NEWEST
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: Sorted and filtered decision evaluations returned
+        "401":
+          description: Unauthorized device request
+        "429":
+          description: Per-device rate limit exceeded
+
 

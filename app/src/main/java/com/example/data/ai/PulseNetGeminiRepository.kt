@@ -4,9 +4,12 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.example.domain.ai.AdvisorVerdictParser
 import com.example.domain.ai.CopilotChatMessage
+import com.example.domain.ai.DecisionEvaluationParser
 import com.example.domain.ai.NetworkAdvisorVerdict
+import com.example.domain.ai.NetworkDecisionEvaluation
 import com.example.domain.ai.RedactedTelemetryContext
 import com.example.domain.ai.TicketTone
+import java.util.Locale
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -68,6 +71,13 @@ interface AiCopilotRepository {
         context: RedactedTelemetryContext?,
         onChunk: (String) -> Unit
     ): Pair<String, String>
+
+    suspend fun evaluateNetworkDecision(
+        recordId: Long,
+        context: RedactedTelemetryContext,
+        promisedDownloadMbps: Double = 100.0,
+        slaThresholdPercent: Int = 70
+    ): NetworkDecisionEvaluation
 }
 
 class FirebaseAiCopilotRepository : AiCopilotRepository {
@@ -124,6 +134,53 @@ class FirebaseAiCopilotRepository : AiCopilotRepository {
         )
     )
 
+    private val decisionSystemInstruction = content {
+        text(
+            "You are PulseNet Decision Engine, a strict calibrated network quality evaluator. " +
+                "Given redacted decimal Mbps throughput, idle/loaded latency, jitter, packet loss, " +
+                "bufferbloat grade, and ISP SLA floor, return a calibrated JSON scorecard with an " +
+                "integer 0-100 overallScore, S/A/B/C/D/F tierGrade, concise category, exact yes/no " +
+                "readiness booleans for competitive gaming, HD video calls, 4K streaming, and whether " +
+                "an ISP SLA dispute ticket is warranted, plus a 1-sentence reason and 1-sentence action."
+        )
+    }
+
+    private val decisionSchema = Schema.obj(
+        properties = mapOf(
+            "overallScore" to Schema.integer(
+                description = "Calibrated integer score from 0 to 100 reflecting overall network quality"
+            ),
+            "tierGrade" to Schema.enumeration(
+                values = listOf("S", "A", "B", "C", "D", "F"),
+                description = "Tier badge from S (92-100) down to F (<40)"
+            ),
+            "category" to Schema.string(
+                description = "2-3 word classification label such as Ultra-Responsive Link, Balanced Broadband, Bufferbloat Constrained, or ISP SLA Shortfall"
+            ),
+            "gamingReady" to Schema.boolean(
+                description = "True only if ping, jitter, bufferbloat, and loss support low-latency online gaming"
+            ),
+            "videoCallReady" to Schema.boolean(
+                description = "True if download, upload, ping, and jitter reliably sustain HD video conferencing"
+            ),
+            "streaming4kReady" to Schema.boolean(
+                description = "True if sustained download throughput and low packet loss support 4K UHD streaming"
+            ),
+            "slaDisputeRecommended" to Schema.boolean(
+                description = "True if measured throughput breaches the configured ISP SLA floor or exhibits severe line degradation"
+            ),
+            "confidencePercent" to Schema.integer(
+                description = "Calibration confidence percentage from 50 to 100"
+            ),
+            "summaryReason" to Schema.string(
+                description = "Concise 1-sentence evidence-grounded explanation citing measured metrics"
+            ),
+            "recommendedAction" to Schema.string(
+                description = "Single concrete next action for the user or ISP escalation"
+            )
+        )
+    )
+
     private fun createAdvisorModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
@@ -131,6 +188,20 @@ class FirebaseAiCopilotRepository : AiCopilotRepository {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = advisorSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
+
+    private fun createDecisionModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            systemInstruction = decisionSystemInstruction,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = decisionSchema
                 maxOutputTokens = 4096
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
@@ -155,6 +226,12 @@ class FirebaseAiCopilotRepository : AiCopilotRepository {
     }
     private val fallbackAdvisorModel by lazy {
         createAdvisorModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
+    }
+    private val primaryDecisionModel by lazy {
+        createDecisionModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
+    }
+    private val fallbackDecisionModel by lazy {
+        createDecisionModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
     }
     private val primaryGeneralModel by lazy {
         createGeneralModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
@@ -189,6 +266,53 @@ class FirebaseAiCopilotRepository : AiCopilotRepository {
         }
 
         return AdvisorVerdictParser.parse(rawJson = rawJson, modelUsed = modelUsed)
+    }
+
+    override suspend fun evaluateNetworkDecision(
+        recordId: Long,
+        context: RedactedTelemetryContext,
+        promisedDownloadMbps: Double,
+        slaThresholdPercent: Int
+    ): NetworkDecisionEvaluation {
+        val slaFloorMbps = promisedDownloadMbps * (slaThresholdPercent / 100.0)
+        val prompt = buildString {
+            appendLine("Score and classify this redacted PulseNet speed test into the strict JSON decision rubric.")
+            appendLine(
+                String.format(
+                    Locale.US,
+                    "ISP Plan Benchmark: %.0f Mbps promised, %d%% SLA alert floor (%.1f Mbps).",
+                    promisedDownloadMbps,
+                    slaThresholdPercent,
+                    slaFloorMbps
+                )
+            )
+            appendLine()
+            appendLine(context.promptPayload)
+        }
+
+        val (rawJson, modelUsed) = runWithFallback(
+            primary = primaryDecisionModel,
+            fallback = fallbackDecisionModel
+        ) { model, modelName ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            val output = buffer.toString()
+            if (output.isBlank()) {
+                throw IllegalStateException("Gemini returned an empty decision scorecard.")
+            }
+            output to modelName
+        }
+
+        return DecisionEvaluationParser.parse(
+            recordId = recordId,
+            rawJson = rawJson,
+            modelUsed = modelUsed
+        )
     }
 
     override suspend fun streamTroubleshootingReply(

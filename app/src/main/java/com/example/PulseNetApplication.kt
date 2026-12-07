@@ -9,6 +9,7 @@ import com.example.data.cloud.CloudSyncPreferencesRepository
 import com.example.data.cloud.pulseNetCloudSyncDataStore
 import com.example.data.integrations.IntegrationsRepository
 import com.example.data.integrations.pulseNetIntegrationsDataStore
+import com.example.data.local.DecisionEvaluationRepository
 import com.example.data.local.HistoryRepository
 import com.example.data.local.NetworkHealthRepository
 import com.example.data.local.PulseNetDatabase
@@ -102,6 +103,12 @@ class AppContainer(context: Context) {
     }
     val aiCopilotRepository: AiCopilotRepository by lazy {
         FirebaseAiCopilotRepository()
+    }
+    val decisionEvaluationRepository: DecisionEvaluationRepository by lazy {
+        DecisionEvaluationRepository(
+            decisionDao = database.testDecisionDao(),
+            aiCopilotRepository = aiCopilotRepository
+        )
     }
     val googleAuthManager: com.example.data.firebase.GoogleAuthProviderContract by lazy {
         com.example.data.firebase.GoogleAuthManager()

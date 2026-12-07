@@ -12,9 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SpeedTestRecordEntity::class,
         NetworkHealthLogEntity::class,
         BillingAuditLedgerEntity::class,
-        IntegrationAuditLedgerEntity::class
+        IntegrationAuditLedgerEntity::class,
+        TestDecisionEvaluationEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class PulseNetDatabase : RoomDatabase() {
@@ -22,6 +23,7 @@ abstract class PulseNetDatabase : RoomDatabase() {
     abstract fun networkHealthDao(): NetworkHealthDao
     abstract fun billingAuditLedgerDao(): BillingAuditLedgerDao
     abstract fun integrationAuditLedgerDao(): IntegrationAuditLedgerDao
+    abstract fun testDecisionDao(): TestDecisionEvaluationDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -133,6 +135,36 @@ abstract class PulseNetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `test_decision_evaluations` (
+                        `recordId` INTEGER NOT NULL,
+                        `overallScore` INTEGER NOT NULL,
+                        `tierGrade` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `gamingReady` INTEGER NOT NULL,
+                        `videoCallReady` INTEGER NOT NULL,
+                        `streaming4kReady` INTEGER NOT NULL,
+                        `slaDisputeRecommended` INTEGER NOT NULL,
+                        `confidencePercent` INTEGER NOT NULL,
+                        `summaryReason` TEXT NOT NULL,
+                        `recommendedAction` TEXT NOT NULL,
+                        `evaluationSource` TEXT NOT NULL,
+                        `modelUsed` TEXT NOT NULL,
+                        `evaluatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`recordId`),
+                        FOREIGN KEY(`recordId`) REFERENCES `speed_test_records`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_test_decision_evaluations_overallScore` ON `test_decision_evaluations` (`overallScore`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_test_decision_evaluations_tierGrade` ON `test_decision_evaluations` (`tierGrade`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_test_decision_evaluations_slaDisputeRecommended` ON `test_decision_evaluations` (`slaDisputeRecommended`)")
+            }
+        }
+
         @Volatile
         private var instance: PulseNetDatabase? = null
 
@@ -149,7 +181,8 @@ abstract class PulseNetDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { instance = it }

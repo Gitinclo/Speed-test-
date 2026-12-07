@@ -69,3 +69,28 @@ variable "monthly_budget_inr" {
   type        = number
   default     = 5000
 }
+
+variable "enable_cloudsql_postgres" {
+  description = "Set true to provision optional Cloud SQL for PostgreSQL 16 alongside Firestore."
+  type        = bool
+  default     = false
+}
+
+variable "cloudsql_tier" {
+  description = "Cloud SQL PostgreSQL machine tier (default cost-capped db-f1-micro for staging)."
+  type        = string
+  default     = "db-f1-micro"
+}
+
+variable "cloudsql_disk_size_gb" {
+  description = "Initial Cloud SQL SSD storage capacity in GB."
+  type        = number
+  default     = 10
+}
+
+variable "cloudsql_database_name" {
+  description = "Primary PostgreSQL database name for PulseNet control plane."
+  type        = string
+  default     = "pulsenet"
+}
+
