@@ -69,6 +69,7 @@ import com.example.domain.ai.NetworkDecisionEvaluation
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.BufferbloatGrade
 import com.example.domain.model.HttpProtocolPreference
+import com.example.domain.model.LastSessionSummary
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedTestRecord
@@ -83,6 +84,7 @@ import com.example.ui.components.BufferbloatCard
 import com.example.ui.components.ChartActiveSeries
 import com.example.ui.components.ContextualUpgradeBanner
 import com.example.ui.components.DecisionVerdictCard
+import com.example.ui.components.LastSessionSummaryWidget
 import com.example.ui.components.MeasurementTruthCard
 import com.example.ui.components.MetricTriadRow
 import com.example.ui.components.NetworkContextCard
@@ -132,6 +134,9 @@ fun TestDashboardScreen(
     decisionsByRecordId: Map<Long, NetworkDecisionEvaluation> = emptyMap(),
     decisionScoringState: DecisionScoringUiState = DecisionScoringUiState.Idle,
     onScoreRecordWithGemini: ((SpeedTestRecord) -> Unit)? = null,
+    lastSessionSummary: LastSessionSummary = LastSessionSummary(),
+    onOpenHistory: (() -> Unit)? = null,
+    onRunHealthCheck: (() -> Unit)? = null,
     entitlement: EntitlementState = EntitlementState(),
     onOpenPaywall: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -442,6 +447,19 @@ fun TestDashboardScreen(
                             )
                         }
                     )
+                    val effectiveLastSession = remember(lastSessionSummary, recentRecords) {
+                        if (lastSessionSummary.latestRecord != null) {
+                            lastSessionSummary
+                        } else {
+                            lastSessionSummary.copy(latestRecord = recentRecords.firstOrNull())
+                        }
+                    }
+                    LastSessionSummaryWidget(
+                        summary = effectiveLastSession,
+                        speedUnit = settings.speedUnit,
+                        onOpenHistory = onOpenHistory,
+                        onRunHealthCheck = onRunHealthCheck
+                    )
                     AnimatedVisibility(
                         visible = uiState is SpeedTestUiState.InterruptedOrError,
                         enter = fadeIn(),
@@ -574,7 +592,21 @@ fun TestDashboardScreen(
                             isWarmUp = isWarmUp,
                             peakSpeedMbps = peakGaugeSpeedMbps
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        val effectiveLastSessionCompact = remember(lastSessionSummary, recentRecords) {
+                            if (lastSessionSummary.latestRecord != null) {
+                                lastSessionSummary
+                            } else {
+                                lastSessionSummary.copy(latestRecord = recentRecords.firstOrNull())
+                            }
+                        }
+                        LastSessionSummaryWidget(
+                            summary = effectiveLastSessionCompact,
+                            speedUnit = settings.speedUnit,
+                            onOpenHistory = onOpenHistory,
+                            onRunHealthCheck = onRunHealthCheck
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
                         RealtimeBandwidthChart(
                             downloadSamples = downloadChartSamples,
                             uploadSamples = uploadChartSamples,

@@ -93,7 +93,8 @@ fun PulseNetApp(
             historyRepository = appContainer.historyRepository,
             settingsRepository = appContainer.settingsRepository,
             isForegroundRunningFlag = appContainer.isForegroundTestRunning,
-            decisionEvaluationRepository = appContainer.decisionEvaluationRepository
+            decisionEvaluationRepository = appContainer.decisionEvaluationRepository,
+            networkHealthRepository = appContainer.networkHealthRepository
         )
     )
     val historyViewModel: HistoryViewModel = viewModel(
@@ -330,6 +331,7 @@ fun PulseNetApp(
                         val showMetered by speedTestViewModel.showMeteredWarning.collectAsStateWithLifecycle()
                         val decisionsByRecordId by speedTestViewModel.decisionsByRecordId.collectAsStateWithLifecycle()
                         val decisionScoringState by speedTestViewModel.decisionScoringState.collectAsStateWithLifecycle()
+                        val lastSessionSummary by speedTestViewModel.lastSessionSummary.collectAsStateWithLifecycle()
 
                         TestDashboardScreen(
                             uiState = uiState,
@@ -378,6 +380,9 @@ fun PulseNetApp(
                             decisionsByRecordId = decisionsByRecordId,
                             decisionScoringState = decisionScoringState,
                             onScoreRecordWithGemini = speedTestViewModel::scoreRecordWithGemini,
+                            lastSessionSummary = lastSessionSummary,
+                            onOpenHistory = { navigateToTab(PulseNetRoute.History) },
+                            onRunHealthCheck = historyViewModel::runHealthCheckNow,
                             entitlement = entitlement,
                             onOpenPaywall = openPaywall
                         )

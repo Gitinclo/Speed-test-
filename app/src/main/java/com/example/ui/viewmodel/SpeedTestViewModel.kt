@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.DecisionEvaluationRepository
 import com.example.data.local.HistoryRepository
+import com.example.data.local.NetworkHealthRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.network.BackendEndpoints
 import com.example.data.network.ConnectivityMonitor
@@ -15,6 +16,8 @@ import com.example.domain.ai.NetworkDecisionEvaluation
 import com.example.domain.math.SpeedMath
 import com.example.domain.model.EdgeMetadata
 import com.example.domain.model.HttpProtocolPreference
+import com.example.domain.model.LastSessionSummary
+import com.example.domain.model.LastSessionSummaryCalculator
 import com.example.domain.model.NetworkEnvironment
 import com.example.domain.model.NetworkTransport
 import com.example.domain.model.ServerRegion
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -42,7 +46,8 @@ class SpeedTestViewModel(
     private val historyRepository: HistoryRepository,
     private val settingsRepository: SettingsRepository,
     private val isForegroundRunningFlag: AtomicBoolean,
-    private val decisionEvaluationRepository: DecisionEvaluationRepository? = null
+    private val decisionEvaluationRepository: DecisionEvaluationRepository? = null,
+    private val networkHealthRepository: NetworkHealthRepository? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow.stateIn(
@@ -57,6 +62,20 @@ class SpeedTestViewModel(
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = emptyList()
         )
+
+    val lastSessionSummary: StateFlow<LastSessionSummary> = combine(
+        historyRepository.observeLatestRecord(),
+        networkHealthRepository?.observeRecentLogs(limit = 100) ?: flowOf(emptyList())
+    ) { latestRecord, healthLogs ->
+        LastSessionSummaryCalculator.compute(
+            latestRecord = latestRecord,
+            healthLogs = healthLogs
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = LastSessionSummary()
+    )
 
     val decisionsByRecordId: StateFlow<Map<Long, NetworkDecisionEvaluation>> =
         (decisionEvaluationRepository?.observeEvaluationsMap() ?: flowOf(emptyMap()))
@@ -574,7 +593,8 @@ class SpeedTestViewModel(
             historyRepository: HistoryRepository,
             settingsRepository: SettingsRepository,
             isForegroundRunningFlag: AtomicBoolean,
-            decisionEvaluationRepository: DecisionEvaluationRepository? = null
+            decisionEvaluationRepository: DecisionEvaluationRepository? = null,
+            networkHealthRepository: NetworkHealthRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -584,7 +604,8 @@ class SpeedTestViewModel(
                     historyRepository = historyRepository,
                     settingsRepository = settingsRepository,
                     isForegroundRunningFlag = isForegroundRunningFlag,
-                    decisionEvaluationRepository = decisionEvaluationRepository
+                    decisionEvaluationRepository = decisionEvaluationRepository,
+                    networkHealthRepository = networkHealthRepository
                 ) as T
             }
         }

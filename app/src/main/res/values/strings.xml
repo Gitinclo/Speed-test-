@@ -431,6 +431,28 @@
     <string name="history_verdict_4k">4K Ready</string>
     <string name="history_verdict_sla">SLA Dispute</string>
     <string name="history_verdict_sla_count_fmt">SLA Dispute (%1$d)</string>
+
+    <!-- Last Session Summary Dashboard Widget -->
+    <string name="last_session_title">LAST SESSION</string>
+    <string name="last_session_subtitle_empty">No speed tests recorded yet</string>
+    <string name="last_session_empty_hint">Run your first speed test to save throughput and latency history locally.</string>
+    <string name="last_session_view_history">History</string>
+    <string name="last_session_uptime_title">NETWORK UPTIME</string>
+    <string name="last_session_uptime_empty">No uptime checks logged yet. Background health probes or a manual check will populate uptime.</string>
+    <string name="last_session_uptime_checks_fmt">%1$d/%2$d online</string>
+    <string name="last_session_uptime_streak_fmt">Streak: %1$s</string>
+    <string name="last_session_uptime_status_healthy">Healthy</string>
+    <string name="last_session_uptime_status_degraded">Degraded</string>
+    <string name="last_session_uptime_status_metered">Metered</string>
+    <string name="last_session_uptime_status_offline">Offline</string>
+    <string name="last_session_uptime_status_untracked">Untracked</string>
+    <string name="last_session_action_check_uptime">Check Uptime</string>
+    <string name="last_session_metric_down">Download</string>
+    <string name="last_session_metric_up">Upload</string>
+    <string name="last_session_metric_ping">Ping</string>
+    <string name="last_session_jitter_fmt">±%1$.1f ms</string>
+    <string name="cd_last_session_uptime_bar">Recent network uptime probe timeline</string>
+    <string name="cd_last_session_open_history">Open full speed test history</string>
 </resources>
 
 
