@@ -1,7 +1,0 @@
-﻿// ... existing code ...
-   override fun onCreate(savedInstanceState: Bundle?) {
-       super.onCreate(savedInstanceState)
-       // ... existing code ...
-   }
-   // Removed duplicate onTrimMemory override; PulseNetApplication.onTrimMemory handles process-wide trim callbacks cleanly.
-}

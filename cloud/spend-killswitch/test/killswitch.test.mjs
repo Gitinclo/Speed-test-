@@ -9,7 +9,12 @@ import {
   FirestoreRestAlertHistoryStore,
   buildVelocityDocumentId
 } from "../lib/firestoreStore.mjs";
-import { createAlertHistoryStore } from "../index.mjs";
+import {
+  createAlertHistoryStore,
+  createGcpCloudBillingClient,
+  getAccessTokenFromMetadataServer,
+  stopBilling
+} from "../index.mjs";
 
 function encodePubSubBudget(payload) {
   return {
@@ -292,4 +297,104 @@ test("kill-switch surfaces Cloud Billing API and Firestore HTTP failures cleanly
       }),
     /HTTP 403/
   );
+});
+
+test("getAccessTokenFromMetadataServer returns token and rejects HTTP or empty payload errors", async () => {
+  const token = await getAccessTokenFromMetadataServer(async (url, init) => {
+    assert.match(url, /metadata\.google\.internal/);
+    assert.equal(init.headers["Metadata-Flavor"], "Google");
+    return { ok: true, status: 200, async json() { return { access_token: "ya29.test-token" }; } };
+  });
+  assert.equal(token, "ya29.test-token");
+
+  await assert.rejects(
+    () => getAccessTokenFromMetadataServer(async () => ({ ok: false, status: 500, async json() { return {}; } })),
+    /HTTP 500/
+  );
+
+  await assert.rejects(
+    () => getAccessTokenFromMetadataServer(async () => ({ ok: true, status: 200, async json() { return {}; } })),
+    /no access_token/
+  );
+});
+
+test("createGcpCloudBillingClient queries and unlinks Cloud Billing and surfaces HTTP failures", async () => {
+  const calls = [];
+  const client = createGcpCloudBillingClient({
+    tokenProvider: async () => "ya29.billing-token",
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, method: init.method ?? "GET", body: init.body ?? null, auth: init.headers?.Authorization });
+      if ((init.method ?? "GET") === "GET") {
+        return { ok: true, status: 200, async json() { return { billingEnabled: true }; } };
+      }
+      return { ok: true, status: 200, async json() { return { billingAccountName: "" }; } };
+    }
+  });
+
+  assert.equal(await client.isBillingEnabled("pulsenet-sandbox"), true);
+  const unlinked = await client.disableBilling("pulsenet-sandbox");
+  assert.equal(unlinked.billingAccountName, "");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].auth, "Bearer ya29.billing-token");
+  assert.equal(calls[1].method, "PUT");
+  assert.equal(calls[1].body, JSON.stringify({ billingAccountName: "" }));
+
+  const failingClient = createGcpCloudBillingClient({
+    tokenProvider: async () => "ya29.billing-token",
+    fetchImpl: async () => ({ ok: false, status: 403, async json() { return {}; } })
+  });
+  await assert.rejects(() => failingClient.isBillingEnabled("pulsenet-sandbox"), /getBillingInfo failed \(HTTP 403\)/);
+  await assert.rejects(() => failingClient.disableBilling("pulsenet-sandbox"), /updateBillingInfo failed \(HTTP 403\)/);
+});
+
+test("stopBilling entrypoint handles Pub/Sub CloudEvents in dry-run and armed modes end-to-end", async () => {
+  let billingEnabled = true;
+  const mockFetch = async (url, init = {}) => {
+    if (String(url).includes("metadata.google.internal")) {
+      return { ok: true, status: 200, async json() { return { access_token: "ya29.e2e" }; } };
+    }
+    if ((init.method ?? "GET") === "GET") {
+      return { ok: true, status: 200, async json() { return { billingEnabled }; } };
+    }
+    if (init.method === "PUT") {
+      billingEnabled = false;
+      return { ok: true, status: 200, async json() { return { billingAccountName: "" }; } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  };
+
+  const cloudEvent = {
+    data: {
+      message: encodePubSubBudget({
+        costAmount: 5500,
+        budgetAmount: 5000,
+        currencyCode: "INR",
+        alertThresholdExceeded: 1.0,
+        costIntervalStart: "2026-12-01T00:00:00Z"
+      })
+    }
+  };
+
+  const dryRun = await stopBilling(cloudEvent, {
+    fetchImpl: mockFetch,
+    env: { GCP_PROJECT_ID: "pulsenet-sandbox", KILL_SWITCH_ARMED: "false" },
+    alertHistoryStore: new InMemoryAlertHistoryStore()
+  });
+  assert.equal(dryRun.action, "DRY_RUN_WOULD_DISABLE_BILLING");
+  assert.equal(billingEnabled, true);
+
+  const armed = await stopBilling(cloudEvent, {
+    fetchImpl: mockFetch,
+    env: { GCP_PROJECT_ID: "pulsenet-sandbox", KILL_SWITCH_ARMED: "true" },
+    alertHistoryStore: new InMemoryAlertHistoryStore()
+  });
+  assert.equal(armed.action, "BILLING_DISABLED");
+  assert.equal(billingEnabled, false);
+
+  const alreadyOff = await stopBilling(cloudEvent, {
+    fetchImpl: mockFetch,
+    env: { GCP_PROJECT_ID: "pulsenet-sandbox", KILL_SWITCH_ARMED: "true" },
+    alertHistoryStore: new InMemoryAlertHistoryStore()
+  });
+  assert.equal(alreadyOff.action, "ALREADY_DISABLED");
 });

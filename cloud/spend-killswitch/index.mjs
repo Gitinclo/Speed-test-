@@ -45,11 +45,14 @@ export function createAlertHistoryStore({
   return fallbackInMemoryStore;
 }
 
-function createGcpCloudBillingClient() {
+export function createGcpCloudBillingClient({
+  fetchImpl = globalThis.fetch,
+  tokenProvider = () => getAccessTokenFromMetadataServer(fetchImpl)
+} = {}) {
   return {
     async isBillingEnabled(projectId) {
-      const token = await getAccessTokenFromMetadataServer();
-      const res = await fetch(`${CLOUD_BILLING_API_BASE}/projects/${encodeURIComponent(projectId)}/billingInfo`, {
+      const token = await tokenProvider();
+      const res = await fetchImpl(`${CLOUD_BILLING_API_BASE}/projects/${encodeURIComponent(projectId)}/billingInfo`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (!res.ok) {
@@ -60,8 +63,8 @@ function createGcpCloudBillingClient() {
     },
 
     async disableBilling(projectId) {
-      const token = await getAccessTokenFromMetadataServer();
-      const res = await fetch(`${CLOUD_BILLING_API_BASE}/projects/${encodeURIComponent(projectId)}/billingInfo`, {
+      const token = await tokenProvider();
+      const res = await fetchImpl(`${CLOUD_BILLING_API_BASE}/projects/${encodeURIComponent(projectId)}/billingInfo`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -87,13 +90,25 @@ function createGcpCloudBillingClient() {
  * - FIRESTORE_COLLECTION: Optional Firestore collection (e.g. `pulsenet_killswitch_state`) for
  *   cold-start-resilient spend-avalanche velocity tracking.
  */
-export async function stopBilling(cloudEvent) {
+export async function stopBilling(cloudEvent, deps = {}) {
+  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
+  const env = deps.env ?? process.env;
   const message = cloudEvent?.data?.message ?? cloudEvent;
   const notification = parseBudgetNotification(message);
-  const projectId = process.env.GCP_PROJECT_ID ?? "";
-  const armed = process.env.KILL_SWITCH_ARMED === "true";
-  const velocityWindowSeconds = Number(process.env.VELOCITY_WINDOW_SECONDS ?? 600);
-  const alertHistoryStore = createAlertHistoryStore({ projectId });
+  const projectId = env.GCP_PROJECT_ID ?? "";
+  const armed = env.KILL_SWITCH_ARMED === "true";
+  const velocityWindowSeconds = Number(env.VELOCITY_WINDOW_SECONDS ?? 600);
+  const alertHistoryStore =
+    deps.alertHistoryStore ??
+    createAlertHistoryStore({
+      projectId,
+      firestoreCollection: env.FIRESTORE_COLLECTION ?? "",
+      firestoreDatabaseId: env.FIRESTORE_DATABASE_ID ?? "(default)",
+      tokenProvider: () => getAccessTokenFromMetadataServer(fetchImpl),
+      fetchImpl
+    });
+
+  const billingClient = deps.billingClient ?? createGcpCloudBillingClient({ fetchImpl });
 
   const outcome = await evaluateKillSwitch({
     notification,
@@ -101,7 +116,7 @@ export async function stopBilling(cloudEvent) {
     armed,
     velocityWindowSeconds,
     alertHistoryStore,
-    billingClient: createGcpCloudBillingClient()
+    billingClient
   });
 
   console.log(JSON.stringify({ event: "pulsenet_spend_killswitch", ...outcome }));

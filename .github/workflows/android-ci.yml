@@ -19,21 +19,21 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
 
       - name: Verify zero Kotlin !! force-unwraps in production sources
         run: |
@@ -69,6 +69,9 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Run JVM & Robolectric unit tests (including Room v1->v8 migrations)
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
       - name: Verify exported Room schema matches @Database version
         run: |
           DB_VERSION=$(grep -oE 'version\s*=\s*[0-9]+' app/src/main/java/com/example/data/local/PulseNetDatabase.kt | head -n 1 | grep -oE '[0-9]+')
@@ -78,9 +81,7 @@ jobs:
             echo "::error::Missing exported Room schema snapshot ${SCHEMA_FILE} for @Database(version = ${DB_VERSION})"
             exit 1
           fi
-
-      - name: Run JVM & Robolectric unit tests (including Room v1->v8 migrations)
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+          node -e "const s = JSON.parse(require('fs').readFileSync('${SCHEMA_FILE}', 'utf8')); if (s.database?.version !== ${DB_VERSION}) process.exit(1);"
 
       - name: Run Android Lint (Debug)
         run: ./gradlew :app:lintDebug --stacktrace
@@ -93,7 +94,7 @@ jobs:
 
       - name: Upload test & lint reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pulsenet-ci-reports
           path: |
@@ -109,22 +110,22 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up JDK 21 (required by Firebase Emulator)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
 
       - name: Install Firestore rules test dependencies
         working-directory: tests/firestore-rules
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Execute Firestore rules suite under local emulator
         run: |

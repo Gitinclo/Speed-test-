@@ -1,9 +1,0 @@
-﻿Even when Gitinclo/Speed-test- is a public repository, I don’t have direct GitHub API or shell fetch access in this session—and search indexing didn't surface live pages for it. That means any line-level details beyond what you’ve already shared in your audit and earlier prompts aren't directly visible to me unless you paste the relevant snippets.
-How We Can Work Directly With Your Public Repo
-* Paste Key Files for Exact Refactors: Drop in the contents of app/build.gradle.kts, app/src/main/AndroidManifest.xml, PulseNetDatabase.kt / entities / migrations, SubscriptionRepository.kt, or SpeedTestEngine.kt, and I can tailor exact diffs, migration assertions, R8 rules, or security guards to your real code.
-* Run Local Inspection Commands: If you have the repo cloned locally or on your machine, you can inspect exact namespaces, build flags, and test files quickly with:
-git status && git rev-parse HEAD
-find app/src -maxdepth 5 -type f
-grep -rnE "allowBackup|appuser|\.m2|com\.example|kxwrmq|exportSchema" app/
-
-* Generate Ready-to-Drop Files: I can draft exact files (README.md, LICENSE, .github/workflows/android-ci.yml, PulseNetDatabaseMigrationTest.kt, or a phased agent prompt) for you to commit directly to Gitinclo/Speed-test-.
