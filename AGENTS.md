@@ -87,15 +87,16 @@ Run these commands from the repository root before opening a PR or finalizing an
 
 | Verification Gate | Local / GitHub CI | AI Studio Container |
 | --- | --- | --- |
+| Automated repo, schema, doc, SHA & secret consistency | `node scripts/verify_repo_consistency.mjs` | Same |
 | Zero force-unwrap check | `grep -rn '!!' app/src/main/java --exclude-dir=build \|\| echo "ZERO_FORCE_UNWRAPS"` | Same |
 | Room exported schema check (`v8`) | `test -f app/schemas/com.example.data.local.PulseNetDatabase/8.json` | Same |
 | Cloud Control Plane & Kill-Switch syntax | `node --check cloud/control-plane/server.mjs cloud/control-plane/lib/*.mjs cloud/spend-killswitch/index.mjs cloud/spend-killswitch/lib/*.mjs` | Same |
 | Cloud Control Plane & Kill-Switch tests + coverage (`28` tests) | `node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs` | Same |
 | Firestore Rules Emulator tests | `npm --prefix tests/firestore-rules ci --no-audit --no-fund && ./tests/firestore-rules/node_modules/.bin/firebase emulators:exec --project demo-pulsenet-firestore-test --only firestore "NODE_PATH=./tests/firestore-rules/node_modules node --test firestore.test.js"` | Executed in GitHub CI (`firestore-rules` job) |
-| Android unit, Robolectric & Room `v1→v8` tests (`140` tests across `22` suites) | `./gradlew :app:testDebugUnitTest --console=plain` | `gradle :app:testDebugUnitTest --console=plain` |
+| Android unit, Robolectric & Room `v1→v8` tests (`143` tests across `23` suites) | `./gradlew :app:testDebugUnitTest --console=plain` | `gradle :app:testDebugUnitTest --console=plain` |
 | Android Lint (Debug) | `./gradlew :app:lintDebug --console=plain` | `gradle :app:lintDebug --console=plain` |
 | Debug & Release Kotlin Compilation | `./gradlew :app:compileDebugKotlin :app:compileReleaseKotlin --console=plain` | `gradle :app:compileDebugKotlin :app:compileReleaseKotlin --console=plain` |
 | Release R8 Minification & Keep Rules (`7.1 MB` DEX) | `./gradlew :app:minifyReleaseWithR8 --console=plain` | `gradle :app:minifyReleaseWithR8 --console=plain` |
-| Release Signing Env Preflight | `./gradlew :app:verifyReleaseSigningEnv --console=plain` | `gradle :app:verifyReleaseSigningEnv --console=plain` |
+| Release Signing & Firebase Preflight Gates | `./gradlew :app:verifyReleaseSigningEnv :app:verifyReleaseFirebaseConfig --console=plain` | `gradle :app:verifyReleaseSigningEnv :app:verifyReleaseFirebaseConfig --console=plain` |
 | Debug APK Assembly | `./gradlew :app:assembleDebug --console=plain` | `gradle :app:assembleDebug --console=plain` |
-| Signed Release APK/AAB (CI w/ secrets) | `./gradlew :app:assembleRelease :app:bundleRelease --console=plain` | Requires `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_PASSWORD` |
+| Signed Release APK/AAB (CI w/ secrets + release `google-services.json`) | `./gradlew :app:assembleRelease :app:bundleRelease --console=plain` | Requires signing env vars + release Firebase config |

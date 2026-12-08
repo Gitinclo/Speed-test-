@@ -12,7 +12,7 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 ## Verification Status Matrix (Verified vs. External Prerequisites)
 
 > **Status Legend:**
-> - **Verified (Local Gate)** — Compiled, linted, and executed in this checkout (`140` Android JVM/Robolectric tests across `22` suites, `28` Node.js tests at `91.00%` line coverage, `lintDebug`, `minifyReleaseWithR8`, `assembleDebug`, plus automated Google Play Policy & Terraform hygiene preflight checks).
+> - **Verified (Local Gate)** — Compiled, linted, and executed in this checkout (`143` Android JVM/Robolectric tests across `23` suites, `28` Node.js tests at `91.00%` line coverage with LCOV export, `lintDebug`, `minifyReleaseWithR8`, `assembleDebug`, plus automated `scripts/verify_repo_consistency.mjs`, Google Play Policy, and Terraform observability hygiene gates).
 > - **Implemented (Offline-Tested)** — Code, rules, and IaC exist and pass offline/in-memory/mock tests; requires live cloud/Play environment to verify end-to-end.
 > - **External Prerequisite** — Cannot execute inside an offline container; requires live GCP/Play Console provisioning, Cargo toolchain, or physical Android hardware.
 
@@ -25,15 +25,16 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 | RAM, ROM & Play Feb 2027 Vitals Engine (`MemoryAndStorageOptimizer.kt`) | **Verified (Local Gate)** | R8 Full Mode + optimized resource shrinking (`7.1 MB` single release `classes.dex`), 16 KB JNI packaging (`useLegacyPackaging = false`), deduplicated `PulseNetApplication.onTrimMemory`, `Mutex`-serialized Room WAL compaction, `8 MB / 15 file` share-cache LRU pruning, and `RGB_565` bitmap downscaling with `finally` `recycle()`. |
 | Custom server SSRF, DNS rebinding, redirect & raw-socket protection | **Verified (Local Gate)** | `CustomEndpointValidator.kt` (`SafePublicEndpointDns`, `SafePublicEndpointInterceptor`) + `followSslRedirects(false)` block loopback, RFC 1918, CGNAT `100.64/10`, link-local/metadata `169.254/16`, IPv6 ULA/link-local, obfuscated numeric IPs, HTTPS→HTTP downgrades, and cross-host redirects. |
 | Room local telemetry DB (`v1`–`v8`), migrations & schema snapshot | **Verified (Local Gate)** | Forward-only migrations `MIGRATION_1_2`..`MIGRATION_7_8` across 5 tables (`speed_test_records`, `network_health_logs`, `billing_audit_ledger`, `integration_audit_ledger`, `test_decision_evaluations`). Automated Robolectric migration tests cover `v1→v8`, `v2→v8`, `v3→v8`, `v4→v8`, `v5→v8`, direct `v6→v8` (`MIGRATION_6_7`), and `v7→v8`. Current exported snapshot on disk: `8.json` (historical `1.json`–`7.json` not archived); CI verifies `8.json` (and its JSON `database.version`) *after* Gradle/KSP runs. |
+| Release Firebase Fail-Closed Gate & Debug-Only App Check Isolation | **Verified (Local Gate)** | `firebase-appcheck-debug` is scoped strictly to `debugImplementation` with variant-isolated `src/debug` vs `src/release` `VariantAppCheckInstaller.kt` (zero debug App Check classes in release builds). `verifyReleaseFirebaseConfig` (attached to `assembleRelease` & `bundleRelease` alongside `verifyReleaseSigningEnv`) blocks release packaging if real, non-placeholder, package-matched `google-services.json` is absent. |
 | Play Store Launch Compliance, Privacy & In-App Data Deletion (`PrivacyAndDataSafetyPanel.kt`, `docs/PLAY_STORE_LAUNCH_GUIDE.md`) | **Verified (Local Gate)** | Expandable in-app Google Play Data Safety summary, two-step **Delete My Data** flow (wiping local Room/share cache, Firebase PDF Cloud Vault via `deleteAllUserReports`, and Cloud Control Plane via signed `DELETE /v1/devices/data`), **App Info & Legal** card, prominent pre-permission Location rationale dialog, recurring Google Play subscription terms + **Manage in Google Play** deep link, release-gated debug simulators (`BuildConfig.DEBUG`), and Generative AI advisory banners. |
 | High-Security Integrations & Firebase AI Copilot | **Implemented (Offline-Tested)** | Signed webhook/automation integrations with hash-chained Room audit ledger; Firebase AI Logic (`Firebase.ai`) network copilot with default-on PII redaction and AI advisory disclosure. Live Gemini & App Check enforcement require a live Firebase project. |
 | Typed domain errors & zero force-unwraps | **Verified (Local Gate)** | Sealed `NetworkDiagnosticError` and `BillingEntitlementError`; `0` Kotlin `!!` force-unwraps across `app/src/main/java` (enforced by CI). |
 | Background WorkManager checks & privacy-redacted exports | **Verified (Local Gate)** | `ScheduledSpeedWorker.kt`, `NetworkMonitorWorker.kt`, `SubscriptionExpirationWorker.kt` with Wi-Fi-only, battery, and byte-cap guards; default-on `redactSensitiveExports = true` across PNG, JSON, CSV, and HMAC-signed ISP PDF exports. |
 | Recurring-Only Subscriptions & Play Billing 7.1.1 | **Implemented (Offline-Tested)** | Strictly recurring subscriptions only (Lifetime Pass permanently removed), 9-state lifecycle machine, append-only Room `billing_audit_ledger`, `BuildConfig.DEBUG`-only local preview & guardrail simulator isolation, Google Play auto-renewal terms & management link, 64-hex server signature check, plus Cloud Run `/v1/billing/rtdn` (Google OIDC `RS256` JWT) & `/v1/billing/verify`. Live Play Console RTDN sandbox verification is external. |
-| Cloud Control Plane (`asia-south1`), Firestore/PostgreSQL Adapters & Kill-Switch | **Implemented (Offline-Tested)** | Zero-dependency Node 20 Cloud Run API (`19` documented OpenAPI paths in `docs/openapi.yaml`, incl. HMAC-signed `DELETE /v1/devices/data` & strict security headers `X-Frame-Options: DENY` / `Referrer-Policy: no-referrer`), typed-array ring-slab rate limiting, fail-closed production startup (`PULSENET_DEVICE_PROVISION_TOKEN` `>= 16` chars, `PULSENET_BILLING_SIGNING_SECRET` `>= 32` chars), `FirestoreRestControlPlaneStore`, parameterized `PostgresControlPlaneStore`, Terraform IaC (`infra/terraform/backend.tf.example`), and Firestore-backed `stopBilling` kill-switch (`28/28` Node tests pass, `91.00%` line coverage; `spend-killswitch/index.mjs` at `95.16%` line coverage). |
+| Cloud Control Plane (`asia-south1`), Firestore/PostgreSQL Adapters, Kill-Switch & Observability | **Implemented (Offline-Tested)** | Zero-dependency Node 20 Cloud Run API (`19` documented OpenAPI paths in `docs/openapi.yaml`, incl. HMAC-signed `DELETE /v1/devices/data` & strict security headers `X-Frame-Options: DENY` / `Referrer-Policy: no-referrer`), typed-array ring-slab rate limiting, fail-closed production startup (`PULSENET_DEVICE_PROVISION_TOKEN` `>= 16` chars, `PULSENET_BILLING_SIGNING_SECRET` `>= 32` chars), `FirestoreRestControlPlaneStore`, parameterized `PostgresControlPlaneStore`, Terraform IaC (`infra/terraform/observability.tf` Cloud Monitoring `/healthz` uptime + 5xx + p95 latency alerts + `backend.tf.example`), `docs/OBSERVABILITY_AND_SLO_BASELINE.md`, and Firestore-backed `stopBilling` kill-switch (`28/28` Node tests pass, `91.00%` line coverage, LCOV artifacts uploaded in CI). |
 | Firestore Security Rules & Emulator Test Suite (`firestore.rules`, `firestore.test.js`) | **Implemented (CI-Wired)** | Default-deny rules permitting owner-only CRUD & bulk owner deletion on `users/{userId}/pdf_reports/{reportId}` (matching `FirestorePdfVaultRepository.kt` 1-to-1). Lockfile-pinned manifest (`tests/firestore-rules/package.json` + `package-lock.json`) wired into the `firestore-rules` emulator job in `.github/workflows/android-ci.yml` via `npm ci`. |
-| CI Supply-Chain Hardening, Play Policy Gate & Workspace Hygiene | **Verified (Local Gate)** | All `46` `uses:` references across all `11` GitHub Actions workflows are pinned to immutable 40-character commit SHAs (`trivy-action@v0.35.0`), automated **Google Play Policy Preflight Gate** in `android-ci.yml`, static Terraform HCL hygiene gate in `cloud-cd.yml`, `.github/dependabot.yml` enabled, and all AI Studio dump attachments under `public/assets/aistudio/` pruned (`0` files remaining). |
-| Optional Rust Edge Module (`cloud/edge-rust/`) | **External Prerequisite (`cargo` absent)** | Single-core edge server crate (`16-byte ConnSlot`, rotating payload slabs, IPv6 AnyIP) with **5 unit tests** in `cloud/edge-rust/src/lib.rs` (`#[cfg(test)] mod tests`). `cargo` is not installed in this container, so `cargo test` must be run externally. |
+| CI Supply-Chain Hardening, Consistency Gate & Governance | **Verified (Local Gate)** | All `48/48` `uses:` references across all `11` GitHub Actions workflows pinned to immutable 40-char commit SHAs (`trivy-action@v0.35.0`), automated `scripts/verify_repo_consistency.mjs` (Room/OpenAPI/doc/secret/SHA/paste gate), **Google Play Policy Preflight Gate**, Terraform observability hygiene gate, `.github/CODEOWNERS`, `.github/dependabot.yml`, and `0` leftover files under `public/assets/aistudio/`. |
+| Optional Rust Edge Prototype (`cloud/edge-rust/` — Non-Core) | **External / Isolated CI Job** | Optional single-core edge crate (`16-byte ConnSlot`, rotating payload slabs, IPv6 AnyIP) with **5 unit tests** in `cloud/edge-rust/src/lib.rs`, isolated from the Android/Cloud Run production path and executed in a dedicated `rust-edge-optional` job in `.github/workflows/cloud-cd.yml` (`cargo` is not installed in this offline container). |
 | Live GCP deployment, Play Console linking, App Check & hardware calibration | **External Prerequisite** | Live `terraform apply`, Secret Manager population, per-variant Firebase `google-services.json`, Play Console Data Safety/RTDN/App Check enforcement, pre-Play package rename, physical `90/120 Hz` Compose profiling, `4 GB` RAM soak, and `iperf3`/`tc netem` accuracy benchmarks execute outside this container. |
 
 ---
@@ -43,14 +44,16 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 ```text
 .
 ├── .github/
+│   ├── CODEOWNERS                                  # Domain review routing (Security, Android, Room schemas, Cloud, Terraform, CI)
 │   ├── dependabot.yml                              # Weekly automated updates (Gradle, GitHub Actions, Docker, Firestore rules test npm)
 │   ├── ISSUE_TEMPLATE/                             # 5 telemetry-structured issue forms
 │   ├── PULL_REQUEST_TEMPLATE/                      # 2 mandatory PR checklists (protocol/math, memory/DEX)
-│   └── workflows/                                  # 11 SHA-pinned CI/CD workflows (incl. android-ci w/ keytool fallback, post-KSP schema gate & npm ci Firestore job)
+│   └── workflows/                                  # 11 SHA-pinned CI/CD workflows (48/48 SHA-pinned, LCOV artifacts, isolated Rust job, Play Policy & consistency gates)
 ├── tests/
 │   └── firestore-rules/                            # Isolated package.json + package-lock.json for running root firestore.test.js under Firebase Emulator
 ├── pulsenet_speedtest_docs_manifest.md             # Canonical pruning audit & 525-file documentation/automation manifest
 ├── scripts/
+│   ├── verify_repo_consistency.mjs                 # Automated CI gate verifying Room schemas, OpenAPI parity, doc accuracy, SHA pins, paste hygiene & secrets
 │   └── organize_speedtest_docs.sh                  # Idempotent Bash cleanup & scaffolding script (--dry-run supported)
 ├── AUDIT_REPORT.md                                 # Live-verified 7-domain engineering audit report, command logs & external prerequisites
 ├── AGENTS.md                                       # Contributor & AI coding agent invariants, module map, and CLI gates
@@ -60,18 +63,20 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 ├── firestore.test.js                               # Firebase Firestore Emulator rules test suite (run via tests/firestore-rules)
 ├── firebase.json                                   # Firebase emulator config (Firestore port 8085) & dev database binding
 ├── infra/
-│   └── terraform/                                  # Declarative GCP asia-south1 IaC + backend.tf.example GCS remote state template
+│   └── terraform/                                  # Declarative GCP asia-south1 IaC + observability.tf (Cloud Monitoring uptime/5xx/p95 alerts) + backend.tf.example
 ├── cloud/
 │   ├── control-plane/                              # Zero-dependency Node 20 Cloud Run API (19 OpenAPI paths incl. DELETE /v1/devices/data, Firestore & Postgres adapters, 20 tests)
-│   ├── edge-rust/                                  # Optional single-core Rust speed-test edge server crate (5 unit tests in src/lib.rs)
+│   ├── edge-rust/                                  # Optional non-core single-core Rust speed-test edge prototype (5 unit tests in src/lib.rs, isolated CI job)
 │   └── spend-killswitch/                           # Zero-dependency GCP Pub/Sub stopBilling kill-switch + Firestore cold-start store (8 tests)
 ├── app/
-│   ├── build.gradle.kts                            # Android config, R8 Full Mode, 16 KB JNI packaging, KSP room.schemaLocation, verifyReleaseSigningEnv
+│   ├── build.gradle.kts                            # Android config, R8 Full Mode, 16 KB JNI packaging, debugImplementation App Check, verifyReleaseSigningEnv & verifyReleaseFirebaseConfig
 │   ├── proguard-rules.pro                          # Tightened R8 keep rules (Serialization, Room, WorkManager, ProxyBillingActivity only, OkHttp)
 │   ├── schemas/
 │   │   └── com.example.data.local.PulseNetDatabase/
 │   │       └── 8.json                              # Exported Room v8 schema snapshot (5 tables incl. test_decision_evaluations)
 │   └── src/
+│       ├── debug/java/com/example/data/ai/         # Debug-only VariantAppCheckInstaller.kt (DebugAppCheckProviderFactory)
+│       ├── release/java/com/example/data/ai/       # Release-only VariantAppCheckInstaller.kt (RecaptchaAppCheckProviderFactory only; zero debug SDK)
 │       ├── main/
 │       │   ├── AndroidManifest.xml                 # allowBackup="false", networkSecurityConfig, non-exported FileProvider, least-privilege perms
 │       │   ├── res/xml/                            # network_security_config.xml, backup_rules.xml, data_extraction_rules.xml
@@ -79,7 +84,7 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       │       ├── MainActivity.kt                 # Single-activity Compose host
 │       │       ├── PulseNetApplication.kt          # AppContainer DI graph, worker bootstrap & process-wide onTrimMemory hook
 │       │       ├── data/
-│       │       │   ├── ai/                         # Firebase AI Logic (PulseNetGeminiRepository.kt) & RGB_565 BitmapDownscaler.kt
+│       │       │   ├── ai/                         # Firebase AI Logic (PulseNetGeminiRepository.kt), FirebaseAppCheckConfig.kt & RGB_565 BitmapDownscaler.kt
 │       │       │   ├── cloud/                      # HTTPS-only HMAC-signed CloudControlPlaneClient.kt (incl. deleteDeviceData) & CloudSyncPreferencesRepository.kt
 │       │       │   ├── export/                     # SpeedTestShareExporter.kt (PNG/JSON/CSV) & IspEvidencePdfExporter.kt
 │       │       │   ├── firebase/                   # FirestorePdfVaultRepository.kt (users/{userId}/pdf_reports/{reportId}, incl. deleteAllUserReports)
@@ -90,14 +95,15 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │       │       ├── domain/                         # ai/, cloud/, diagnostics/, integrations/, math/, model/ (incl. LastSessionSummary.kt), security/, subscription/
 │       │       ├── ui/                             # PulseNetApp.kt, components/ (incl. PrivacyAndDataSafetyPanel.kt, LastSessionSummaryWidget.kt, DecisionVerdictCard.kt), navigation/, screens/, theme/, viewmodel/
 │       │       └── worker/                         # BackgroundMonitorScheduler.kt, NetworkMonitorWorker.kt, ScheduledSpeedWorker.kt, SubscriptionExpirationWorker.kt
-│       └── test/java/com/example/                  # 22 JVM & Robolectric test suites (140 passing tests: math, engine, UI, Play Store Launch Compliance, Last Session, Decision Engine, RAM/ROM Vitals, Room v1->v8)
+│       └── test/java/com/example/                  # 23 JVM & Robolectric test suites (143 passing tests: math, engine, UI, Play Store Launch, App Check, Last Session, Decision Engine, RAM/ROM Vitals, Room v1->v8)
 ├── docs/
-│   ├── README.md                                   # Master Documentation Index unifying both the 12-domain PulseNet suite and 25-domain reference library
-│   ├── 01-measurement-physics/ ... 12-runbooks-adrs/ # 509 tailored Markdown specs across 12 PulseNet domains
-│   ├── 01_core_and_architecture/ ... 25_product_strategy_and_monetization/ # Preserved 25-domain reference library
+│   ├── README.md                                   # Master Documentation Index separating Implemented Core vs. Architectural Reference/Roadmap specs
+│   ├── 01-measurement-physics/ ... 12-runbooks-adrs/ # Architectural reference & roadmap specs across 12 domains (509 files)
+│   ├── 01_core_and_architecture/ ... 25_product_strategy_and_monetization/ # Multi-platform architectural reference library (500 files)
 │   ├── reference/                                  # Diagnostic runbooks & Android API 26–36 platform notes
 │   ├── openapi.yaml                                # OpenAPI 3.1.0 contract for Cloud Control Plane API (19 documented paths, v1.4.0)
 │   ├── PLAY_STORE_LAUNCH_GUIDE.md                  # Ready-to-paste Play Console Data Safety, Permissions, Play Billing, AI Disclosure, Data Deletion & Staged Rollout guide
+│   ├── OBSERVABILITY_AND_SLO_BASELINE.md           # Production SLIs/SLOs, structured logging, tracing, alert escalation & branch protection baseline
 │   ├── CLOUD_BILLING_INDIA_RUNBOOK.md              # GCP India (asia-south1), 3-profile GST & RBI e-mandate setup guide
 │   ├── HIGH_DENSITY_EDGE_AND_COST_BLUEPRINT.md     # India Cloud Run vs. bare-metal Rust IPv6 AnyIP / AF_XDP scaling & INR cost blueprint
 │   ├── INCIDENT_RESPONSE_RUNBOOK.md                # Cloud Run rollback, secret rotation, kill-switch recovery, RTDN recovery & pre-Play rename + Firebase separation checklist
@@ -143,19 +149,19 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 
 | Task | Command (Local / GitHub CI) | Command (AI Studio Container) |
 | --- | --- | --- |
+| Run automated repository consistency, schema, doc & secret gate | `node scripts/verify_repo_consistency.mjs` | Same |
 | Dry-run documentation manifest & RPG pruning audit | `bash scripts/organize_speedtest_docs.sh --dry-run` | Same |
 | Check zero Kotlin `!!` force-unwraps | `grep -rn '!!' app/src/main/java --exclude-dir=build \|\| echo "ZERO_FORCE_UNWRAPS"` | Same |
-| Verify Room schema snapshot matches `@Database(version)` | `DB_V=$(grep -oE 'version\s*=\s*[0-9]+' app/src/main/java/com/example/data/local/PulseNetDatabase.kt \| head -n1 \| grep -oE '[0-9]+') && test -f "app/schemas/com.example.data.local.PulseNetDatabase/${DB_V}.json"` | Same |
 | Syntax-check Cloud Control Plane & Kill-Switch | `node --check cloud/control-plane/server.mjs cloud/control-plane/lib/*.mjs cloud/spend-killswitch/index.mjs cloud/spend-killswitch/lib/*.mjs` | Same |
-| Run all 28 Cloud Control Plane & Kill-Switch tests with coverage | `node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs` | Same |
+| Run all 28 Cloud Control Plane & Kill-Switch tests with LCOV coverage | `node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs` | Same |
 | Run Firestore Security Rules tests (requires Firebase Emulator + JDK) | `npm --prefix tests/firestore-rules ci --no-audit --no-fund && ./tests/firestore-rules/node_modules/.bin/firebase emulators:exec --project demo-pulsenet-firestore-test --only firestore "NODE_PATH=./tests/firestore-rules/node_modules node --test firestore.test.js"` | Executed in GitHub CI (`firestore-rules` job) |
-| Run all 140 Android JVM & Robolectric tests (Play Store Launch Compliance, Room `v1→v8`, Last Session, Decision Engine, RAM/ROM Vitals) | `./gradlew :app:testDebugUnitTest --console=plain` | `gradle :app:testDebugUnitTest --console=plain` |
+| Run all 143 Android JVM & Robolectric tests (`23` suites incl. Play Store Launch, App Check isolation, Room `v1→v8`) | `./gradlew :app:testDebugUnitTest --console=plain` | `gradle :app:testDebugUnitTest --console=plain` |
 | Run Android Lint (Debug) | `./gradlew :app:lintDebug --console=plain` | `gradle :app:lintDebug --console=plain` |
 | Compile Debug & Release Kotlin | `./gradlew :app:compileDebugKotlin :app:compileReleaseKotlin --console=plain` | `gradle :app:compileDebugKotlin :app:compileReleaseKotlin --console=plain` |
 | Verify R8 Full Mode Release Shrinking & DEX Size (`7.1 MB`) | `./gradlew :app:minifyReleaseWithR8 --console=plain && du -ch app/build/intermediates/dex/release/minifyReleaseWithR8/*.dex` | `gradle :app:minifyReleaseWithR8 --console=plain && du -ch app/build/intermediates/dex/release/minifyReleaseWithR8/*.dex` |
-| Preflight-check Release Signing Env Vars | `./gradlew :app:verifyReleaseSigningEnv --console=plain` | `gradle :app:verifyReleaseSigningEnv --console=plain` |
+| Preflight-check Release Signing & Firebase Config Gates | `./gradlew :app:verifyReleaseSigningEnv :app:verifyReleaseFirebaseConfig --console=plain` | `gradle :app:verifyReleaseSigningEnv :app:verifyReleaseFirebaseConfig --console=plain` |
 | Build Debug APK | `./gradlew :app:assembleDebug --console=plain` | `gradle :app:assembleDebug --console=plain` |
-| Build Signed Release APK / AAB (requires signing env vars) | `./gradlew :app:assembleRelease :app:bundleRelease --console=plain` | `gradle :app:assembleRelease :app:bundleRelease --console=plain` |
+| Build Signed Release APK / AAB (requires signing env vars + release `google-services.json`) | `./gradlew :app:assembleRelease :app:bundleRelease --console=plain` | `gradle :app:assembleRelease :app:bundleRelease --console=plain` |
 
 ---
 

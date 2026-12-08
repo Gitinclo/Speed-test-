@@ -157,7 +157,7 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
@@ -213,8 +213,43 @@ val verifyReleaseSigningEnv by tasks.registering {
   }
 }
 
+val verifyReleaseFirebaseConfig by tasks.registering {
+  group = "verification"
+  description = "Fails closed during signed release packaging if a real, package-matched google-services.json is missing."
+  val rootDirFile = rootProject.layout.projectDirectory.asFile
+  val releaseGoogleServices = layout.projectDirectory.file("src/release/google-services.json").asFile
+  val defaultGoogleServices = layout.projectDirectory.file("google-services.json").asFile
+  val expectedAppId = android.defaultConfig.applicationId ?: ""
+  doLast {
+    val configFile = when {
+      releaseGoogleServices.exists() -> releaseGoogleServices
+      defaultGoogleServices.exists() -> defaultGoogleServices
+      else -> null
+    }
+    if (configFile == null) {
+      throw GradleException(
+        "Release build blocked — missing Firebase configuration. Provide app/src/release/google-services.json " +
+          "(preferred for release/debug project isolation) or app/google-services.json via managed CI secrets."
+      )
+    }
+    val raw = configFile.readText()
+    val projectIdMatch = Regex("\"project_id\"\\s*:\\s*\"([^\"]+)\"").find(raw)
+    val projectId = projectIdMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+    if (projectId.isBlank() || projectId.equals("remixed-project-id", ignoreCase = true) || projectId.startsWith("demo-")) {
+      throw GradleException(
+        "Release build blocked — ${configFile.relativeTo(rootDirFile)} has a missing or placeholder project_id ('$projectId')."
+      )
+    }
+    if (expectedAppId.isNotBlank() && !raw.contains("\"$expectedAppId\"")) {
+      throw GradleException(
+        "Release build blocked — ${configFile.relativeTo(rootDirFile)} does not declare Android package '$expectedAppId'."
+      )
+    }
+  }
+}
+
 tasks.configureEach {
   if (name == "assembleRelease" || name == "bundleRelease") {
-    dependsOn(verifyReleaseSigningEnv)
+    dependsOn(verifyReleaseSigningEnv, verifyReleaseFirebaseConfig)
   }
 }

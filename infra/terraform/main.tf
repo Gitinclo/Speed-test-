@@ -26,6 +26,7 @@ locals {
     "firestore.googleapis.com",
     "iam.googleapis.com",
     "compute.googleapis.com",
+    "monitoring.googleapis.com",
   ]
 }
 

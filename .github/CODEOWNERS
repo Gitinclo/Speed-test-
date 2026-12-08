@@ -1,0 +1,36 @@
+# PulseNet Code Ownership & Review Routing
+# Configure branch protection on `main` to require review from Code Owners
+# alongside required CI status checks (Android CI, Firestore Rules, Cloud CD).
+
+# Default repository owner
+* @Gitinclo
+
+# Security, Privacy, Billing & Release Hardening
+/SECURITY.md @Gitinclo
+/firestore.rules @Gitinclo
+/firestore.test.js @Gitinclo
+/app/build.gradle.kts @Gitinclo
+/app/proguard-rules.pro @Gitinclo
+/app/src/main/AndroidManifest.xml @Gitinclo
+/app/src/main/java/com/example/domain/security/ @Gitinclo
+/app/src/main/java/com/example/data/ai/FirebaseAppCheckConfig.kt @Gitinclo
+/app/src/debug/java/com/example/data/ai/VariantAppCheckInstaller.kt @Gitinclo
+/app/src/release/java/com/example/data/ai/VariantAppCheckInstaller.kt @Gitinclo
+/app/src/main/java/com/example/data/subscription/ @Gitinclo
+
+# Room Database Migrations & Exported Schemas
+/app/src/main/java/com/example/data/local/ @Gitinclo
+/app/schemas/ @Gitinclo
+
+# Cloud Control Plane, Spend Kill-Switch & OpenAPI Contract
+/cloud/control-plane/ @Gitinclo
+/cloud/spend-killswitch/ @Gitinclo
+/docs/openapi.yaml @Gitinclo
+
+# Optional Rust Edge Prototype (Non-Core)
+/cloud/edge-rust/ @Gitinclo
+
+# Infrastructure, CI/CD & Verification Gates
+/.github/ @Gitinclo
+/infra/terraform/ @Gitinclo
+/scripts/verify_repo_consistency.mjs @Gitinclo

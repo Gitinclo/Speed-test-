@@ -85,6 +85,9 @@ jobs:
             console.log(`Play Policy Preflight PASS (app_name="${appName}", allowBackup=false, 0 prohibited permissions, 16KB packaging & R8 enabled).`);
           '
 
+      - name: Run Repository Consistency, Doc & Secret Hygiene Gate
+        run: node scripts/verify_repo_consistency.mjs
+
       - name: Check Cloud Control Plane & Spend Kill-Switch syntax (Node 20)
         run: |
           node --check \
@@ -93,8 +96,14 @@ jobs:
             cloud/spend-killswitch/index.mjs \
             cloud/spend-killswitch/lib/*.mjs
 
-      - name: Run Cloud Control Plane & Spend Kill-Switch tests with coverage
-        run: node --test --experimental-test-coverage cloud/control-plane/test/*.test.mjs cloud/spend-killswitch/test/*.test.mjs
+      - name: Run Cloud Control Plane & Spend Kill-Switch tests with LCOV coverage
+        run: |
+          mkdir -p coverage
+          node --test --experimental-test-coverage \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=coverage/cloud-lcov.info \
+            cloud/control-plane/test/*.test.mjs \
+            cloud/spend-killswitch/test/*.test.mjs
 
       - name: Materialize debug keystore for CI builds
         run: |
@@ -135,7 +144,7 @@ jobs:
       - name: Compile Release Kotlin & verify R8 shrinking
         run: ./gradlew :app:compileReleaseKotlin :app:minifyReleaseWithR8 --stacktrace
 
-      - name: Upload test & lint reports
+      - name: Upload test, lint & coverage reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -144,6 +153,7 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
             app/schemas/
+            coverage/cloud-lcov.info
           if-no-files-found: ignore
 
   firestore-rules:

@@ -94,3 +94,16 @@ variable "cloudsql_database_name" {
   default     = "pulsenet"
 }
 
+variable "enable_monitoring_alerts" {
+  description = "Provision Cloud Monitoring /healthz uptime checks and SLO alert policies for Cloud Run."
+  type        = bool
+  default     = true
+}
+
+variable "monitoring_notification_channels" {
+  description = "List of Cloud Monitoring notification channel resource IDs (email, PagerDuty, Slack) for SLO alerts."
+  type        = list(string)
+  default     = []
+}
+
+
