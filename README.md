@@ -45,7 +45,7 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 .
 ├── .github/
 │   ├── CODEOWNERS                                  # Domain review routing (Security, Android, Room schemas, Cloud, Terraform, CI)
-│   ├── dependabot.yml                              # Weekly automated updates (Gradle, GitHub Actions, Docker, Firestore rules test npm)
+│   ├── dependabot.yml                              # Grouped weekly updates (Gradle minor/patch w/ pinned toolchain ignores, Actions SHAs, Node 20 Docker, npm)
 │   ├── ISSUE_TEMPLATE/                             # 5 telemetry-structured issue forms
 │   ├── PULL_REQUEST_TEMPLATE/                      # 2 mandatory PR checklists (protocol/math, memory/DEX)
 │   └── workflows/                                  # 11 SHA-pinned CI/CD workflows (48/48 SHA-pinned, LCOV artifacts, isolated Rust job, Play Policy & consistency gates)
@@ -104,6 +104,7 @@ PulseNet is a native Kotlin & Jetpack Compose Android network telemetry applicat
 │   ├── openapi.yaml                                # OpenAPI 3.1.0 contract for Cloud Control Plane API (19 documented paths, v1.4.0)
 │   ├── PLAY_STORE_LAUNCH_GUIDE.md                  # Ready-to-paste Play Console Data Safety, Permissions, Play Billing, AI Disclosure, Data Deletion & Staged Rollout guide
 │   ├── OBSERVABILITY_AND_SLO_BASELINE.md           # Production SLIs/SLOs, structured logging, tracing, alert escalation & branch protection baseline
+│   ├── DEPENDABOT_PR_TRIAGE_GUIDE.md               # Dependabot PR triage, 4-stage safe merge order, toolchain pinning & gh CLI cleanup guide
 │   ├── CLOUD_BILLING_INDIA_RUNBOOK.md              # GCP India (asia-south1), 3-profile GST & RBI e-mandate setup guide
 │   ├── HIGH_DENSITY_EDGE_AND_COST_BLUEPRINT.md     # India Cloud Run vs. bare-metal Rust IPv6 AnyIP / AF_XDP scaling & INR cost blueprint
 │   ├── INCIDENT_RESPONSE_RUNBOOK.md                # Cloud Run rollback, secret rotation, kill-switch recovery, RTDN recovery & pre-Play rename + Firebase separation checklist

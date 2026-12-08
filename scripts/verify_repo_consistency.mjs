@@ -181,12 +181,41 @@ check("Governance & observability baseline files", () => {
     "infra/terraform/observability.tf",
     "docs/OBSERVABILITY_AND_SLO_BASELINE.md",
     "docs/PLAY_STORE_LAUNCH_GUIDE.md",
+    "docs/DEPENDABOT_PR_TRIAGE_GUIDE.md",
   ];
   const missing = requiredFiles.filter((f) => !fs.existsSync(f));
   if (missing.length > 0) {
     throw new Error(`Missing governance/observability files: ${missing.join(", ")}`);
   }
   return `${requiredFiles.length} governance & observability files verified`;
+});
+
+// 9. Dependabot grouping & Android toolchain pinning guardrails
+check("Dependabot grouping & Android toolchain pinning", () => {
+  const dependabot = fs.readFileSync(".github/dependabot.yml", "utf8");
+  for (const requiredGroup of [
+    "android-minor-patch:",
+    "github-actions-all:",
+    "control-plane-node20-alpine:",
+    "firestore-rules-tooling:",
+  ]) {
+    if (!dependabot.includes(requiredGroup)) {
+      throw new Error(`.github/dependabot.yml missing expected update group: ${requiredGroup}`);
+    }
+  }
+  for (const requiredIgnore of [
+    "com.android.application",
+    "org.jetbrains.kotlin*",
+    "com.google.devtools.ksp*",
+    "androidx.compose*",
+    "androidx.room:*",
+    "version-update:semver-major",
+  ]) {
+    if (!dependabot.includes(requiredIgnore)) {
+      throw new Error(`.github/dependabot.yml missing toolchain/major ignore rule: ${requiredIgnore}`);
+    }
+  }
+  return "4 grouped ecosystems + pinned Android toolchain ignores active";
 });
 
 for (const c of checks) {

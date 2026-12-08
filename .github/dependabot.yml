@@ -1,25 +1,86 @@
 version: 2
 updates:
+  # 1. Android / Gradle — Keep verified AGP/Kotlin/KSP/Room/Compose/Firebase toolchain pinned;
+  #    group safe minor/patch bumps into a single weekly PR.
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+      day: "monday"
+    open-pull-requests-limit: 3
+    groups:
+      android-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Verified Android toolchain compatibility group (update intentionally via tested upgrade PRs)
+      - dependency-name: "com.android.application"
+      - dependency-name: "com.android.tools.build:*"
+      - dependency-name: "org.jetbrains.kotlin*"
+      - dependency-name: "com.google.devtools.ksp*"
+      - dependency-name: "androidx.compose*"
+      - dependency-name: "androidx.room:*"
+      - dependency-name: "com.google.gms:*"
+      - dependency-name: "com.google.firebase:firebase-bom"
+      # Unused / commented-out catalog entries (not linked into the APK)
+      - dependency-name: "io.coil-kt:coil-compose"
+      - dependency-name: "com.squareup.retrofit2:*"
+      - dependency-name: "com.squareup.moshi:*"
+      - dependency-name: "com.squareup.okhttp3:logging-interceptor"
+      - dependency-name: "com.google.accompanist:*"
+      - dependency-name: "com.google.android.gms:play-services-location"
+      - dependency-name: "androidx.camera:*"
+      # Prevent breaking major jumps across remaining Android libraries
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
 
+  # 2. GitHub Actions — Group all workflow SHA bumps into 1 weekly PR (preserves 40-char SHA pinning)
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+      day: "monday"
+    open-pull-requests-limit: 2
+    groups:
+      github-actions-all:
+        patterns:
+          - "*"
 
+  # 3. Cloud Control Plane Docker — Stay on Node 20 LTS Alpine patches only
   - package-ecosystem: "docker"
     directory: "/cloud/control-plane"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+      day: "monday"
+    open-pull-requests-limit: 1
+    groups:
+      control-plane-node20-alpine:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "node"
+        update-types:
+          - "version-update:semver-major"
 
+  # 4. Firestore Rules Emulator Harness — Group minor/patch devDependency updates
   - package-ecosystem: "npm"
     directory: "/tests/firestore-rules"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+      day: "monday"
+    open-pull-requests-limit: 2
+    groups:
+      firestore-rules-tooling:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
