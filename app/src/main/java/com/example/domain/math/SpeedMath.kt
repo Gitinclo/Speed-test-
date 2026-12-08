@@ -3,12 +3,15 @@ package com.example.domain.math
 import com.example.domain.model.BufferbloatGrade
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedUnit
+import com.example.domain.model.StabilityGrade
+import com.example.domain.model.ThroughputStability
 import java.net.URI
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.sqrt
 
 data class PingJitterResult(
     val pingMs: Double,
@@ -200,6 +203,73 @@ object SpeedMath {
         val deltaBytes = (latest.second - anchor.second).coerceAtLeast(0L)
         val deltaMillis = (latest.first - anchor.first).coerceAtLeast(1L)
         return bytesToMbps(deltaBytes, deltaMillis)
+    }
+
+    /**
+     * Computes sliding-window instantaneous Mbps per parallel stream from cumulative
+     * `(elapsedMs, LongArray)` snapshots for live stream-balance visualization.
+     */
+    fun calculatePerStreamWindowMbps(
+        snapshots: List<Pair<Long, LongArray>>,
+        windowMillis: Long = 600L
+    ): List<Double> {
+        if (snapshots.isEmpty()) return emptyList()
+        val latest = snapshots.last()
+        val streamCount = latest.second.size
+        if (streamCount == 0) return emptyList()
+        if (snapshots.size == 1) {
+            val elapsed = latest.first.coerceAtLeast(1L)
+            return List(streamCount) { idx -> bytesToMbps(latest.second[idx], elapsed) }
+        }
+        val targetTime = (latest.first - windowMillis).coerceAtLeast(0L)
+        val anchor = snapshots.lastOrNull { it.first <= targetTime } ?: snapshots.first()
+        val deltaMillis = (latest.first - anchor.first).coerceAtLeast(1L)
+        return List(streamCount) { idx ->
+            val anchorBytes = if (idx < anchor.second.size) anchor.second[idx] else 0L
+            val deltaBytes = (latest.second[idx] - anchorBytes).coerceAtLeast(0L)
+            bytesToMbps(deltaBytes, deltaMillis)
+        }
+    }
+
+    /**
+     * Computes deterministic steady-state throughput consistency (Coefficient of Variation %)
+     * across post-warm-up samples to classify a link as Steady, Variable, or Unstable/Throttled.
+     */
+    fun calculateThroughputStability(
+        samples: List<SpeedSample>,
+        minSteadySamples: Int = 5
+    ): ThroughputStability {
+        val steady = samples
+            .filter { !it.isWarmUp && it.mbps.isFinite() && it.mbps > 0.0 }
+            .map { it.mbps }
+        if (steady.size < minSteadySamples.coerceAtLeast(2)) {
+            return ThroughputStability(
+                coefficientOfVariationPercent = 0.0,
+                grade = StabilityGrade.CALIBRATING,
+                sampleCount = steady.size
+            )
+        }
+        val mean = steady.average()
+        if (!mean.isFinite() || mean <= 0.0) {
+            return ThroughputStability(
+                coefficientOfVariationPercent = 0.0,
+                grade = StabilityGrade.CALIBRATING,
+                sampleCount = steady.size
+            )
+        }
+        val variance = steady.sumOf { (it - mean) * (it - mean) } / (steady.size - 1)
+        val stdDev = sqrt(variance.coerceAtLeast(0.0))
+        val covPercent = ((stdDev / mean) * 100.0).coerceIn(0.0, 200.0)
+        val grade = when {
+            covPercent < 12.0 -> StabilityGrade.STEADY
+            covPercent < 28.0 -> StabilityGrade.VARIABLE
+            else -> StabilityGrade.UNSTABLE
+        }
+        return ThroughputStability(
+            coefficientOfVariationPercent = covPercent,
+            grade = grade,
+            sampleCount = steady.size
+        )
     }
 
     /**

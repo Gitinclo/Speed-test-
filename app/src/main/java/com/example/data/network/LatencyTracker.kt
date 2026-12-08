@@ -1,6 +1,7 @@
 package com.example.data.network
 
 import com.example.domain.math.SpeedMath
+import com.example.domain.security.CustomEndpointValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -12,6 +13,7 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
@@ -212,7 +214,8 @@ class RollingLatencyWindow(
  */
 class LatencyTracker(
     private val okHttpClient: OkHttpClient = SpeedTestEngine.defaultOkHttpClient(),
-    private val probeExecutor: PingProbeExecutor? = null
+    private val probeExecutor: PingProbeExecutor? = null,
+    private val enforcePublicEndpoints: Boolean = true
 ) {
 
     /**
@@ -418,10 +421,24 @@ class LatencyTracker(
                 reason = "Invalid server endpoint: $endpoint"
             )
         val socket = Socket()
-        val startNs = System.nanoTime()
         try {
+            val resolvedAddresses = InetAddress.getAllByName(host)
+            val safeAddress = if (enforcePublicEndpoints) {
+                resolvedAddresses.firstOrNull { addr ->
+                    CustomEndpointValidator.checkAddressRestriction(addr) == null
+                } ?: return@withContext PingProbeResult.Failed(
+                    sequenceNumber = sequenceNumber,
+                    reason = "Blocked non-public address for TCP probe: $host"
+                )
+            } else {
+                resolvedAddresses.firstOrNull() ?: return@withContext PingProbeResult.Failed(
+                    sequenceNumber = sequenceNumber,
+                    reason = "Unresolvable host for TCP probe: $host"
+                )
+            }
+            val startNs = System.nanoTime()
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(host, port), timeoutMillis.toInt().coerceAtLeast(250))
+            socket.connect(InetSocketAddress(safeAddress, port), timeoutMillis.toInt().coerceAtLeast(250))
             val rttMs = (System.nanoTime() - startNs) / 1_000_000.0
             PingProbeResult.Success(sequenceNumber = sequenceNumber, rttMs = rttMs)
         } catch (ce: CancellationException) {

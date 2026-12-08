@@ -223,10 +223,11 @@ class LatencyTrackerTest {
         assertEquals("example.org" to 443, LatencyTracker.parseHostAndPort("example.org"))
 
         ServerSocket(0).use { server ->
+            server.soTimeout = 2_000
             val acceptJob = launch(Dispatchers.IO) {
                 runCatching { server.accept().close() }
             }
-            val tracker = LatencyTracker()
+            val tracker = LatencyTracker(enforcePublicEndpoints = false)
             val probe = tracker.probeOnce(
                 endpoint = "http://127.0.0.1:${server.localPort}/ping",
                 timeoutMillis = 1_500L,

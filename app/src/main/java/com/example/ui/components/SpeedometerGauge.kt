@@ -21,6 +21,7 @@ fun SpeedometerGauge(
     isActive: Boolean,
     isWarmUp: Boolean = false,
     peakSpeedMbps: Double? = null,
+    loadedLatencyDeltaMs: Double? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -35,7 +36,8 @@ fun SpeedometerGauge(
             accentColor = accentColor,
             isActive = isActive,
             isWarmUp = isWarmUp,
-            peakSpeedMbps = peakSpeedMbps
+            peakSpeedMbps = peakSpeedMbps,
+            loadedLatencyDeltaMs = loadedLatencyDeltaMs
         )
     }
 }

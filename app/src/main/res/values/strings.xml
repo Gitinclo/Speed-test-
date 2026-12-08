@@ -502,6 +502,35 @@
     <string name="copilot_advisory_notice">AI Advisory • Outputs are informational and generated from PII-redacted metrics. Verify critical SLA claims against raw test logs.</string>
     <string name="copilot_action_clear_outputs">Clear Outputs</string>
     <string name="decision_ai_advisory_footnote">AI-assisted advisory score • Verify against raw throughput &amp; latency logs.</string>
+
+    <!-- Live Telemetry Cockpit & Dual-Mode Oscilloscope -->
+    <string name="cockpit_title">LIVE TELEMETRY COCKPIT</string>
+    <string name="cockpit_stability_calibrating">Calibrating</string>
+    <string name="cockpit_stability_steady">Steady</string>
+    <string name="cockpit_stability_variable">Variable</string>
+    <string name="cockpit_stability_unstable">Fluctuating</string>
+    <string name="cockpit_stability_cov_fmt">%1$s • %2$.0f%% var</string>
+    <string name="cockpit_eta_fmt">%1$.1fs left</string>
+    <string name="cockpit_bytes_mb_fmt">%1$.1f MB</string>
+    <string name="cockpit_streams_header">ACTIVE STREAM LANES (%1$d/%2$d)</string>
+    <string name="cockpit_stream_lane_fmt">S%1$d</string>
+    <string name="cockpit_loaded_delta_fmt">+%1$.0f ms bloat</string>
+    <string name="cockpit_protocol_h2">HTTP/2</string>
+    <string name="cockpit_protocol_h1">HTTP/1.1</string>
+    <string name="cockpit_ping_probes_fmt">Probes %1$d/%2$d</string>
+    <string name="cockpit_packet_loss_fmt">Loss %1$.1f%%</string>
+    <string name="cd_live_telemetry_cockpit">Live benchmark telemetry cockpit showing stability, bytes transferred, protocol, and parallel stream activity</string>
+    <string name="cd_stream_lanes_bars">Real-time parallel stream saturation lanes</string>
+    <string name="chart_mode_throughput">Throughput</string>
+    <string name="chart_mode_latency">Latency &amp; Bloat</string>
+    <string name="chart_latency_title">LATENCY &amp; BUFFERBLOAT</string>
+    <string name="chart_latency_empty_hint">Run a test to plot idle Ping probes and live loaded Download/Upload RTT spikes</string>
+    <string name="chart_legend_idle_ping">Idle</string>
+    <string name="chart_legend_loaded_down">Down RTT</string>
+    <string name="chart_legend_loaded_up">Up RTT</string>
+    <string name="cd_chart_mode_throughput">Show live throughput bandwidth chart</string>
+    <string name="cd_chart_mode_latency">Show live latency and bufferbloat oscilloscope</string>
+    <string name="gauge_loaded_delta_fmt">RTT +%1$.0f ms</string>
 </resources>
 
 

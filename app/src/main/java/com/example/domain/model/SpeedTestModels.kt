@@ -259,6 +259,31 @@ data class SpeedSample(
     val isWarmUp: Boolean
 )
 
+enum class LatencySamplePhase {
+    IDLE_PING,
+    LOADED_DOWNLOAD,
+    LOADED_UPLOAD
+}
+
+data class LatencySample(
+    val elapsedMs: Long,
+    val rttMs: Double,
+    val phase: LatencySamplePhase
+)
+
+enum class StabilityGrade {
+    CALIBRATING,
+    STEADY,
+    VARIABLE,
+    UNSTABLE
+}
+
+data class ThroughputStability(
+    val coefficientOfVariationPercent: Double = 0.0,
+    val grade: StabilityGrade = StabilityGrade.CALIBRATING,
+    val sampleCount: Int = 0
+)
+
 enum class HealthStatus {
     HEALTHY,
     DEGRADED,
@@ -351,7 +376,9 @@ sealed interface SpeedTestUiState {
         val completedProbes: Int,
         val totalProbes: Int,
         val currentPingMs: Double?,
-        val currentJitterMs: Double?
+        val currentJitterMs: Double?,
+        val probeSamples: List<LatencySample> = emptyList(),
+        val packetLossPercent: Double = 0.0
     ) : SpeedTestUiState
 
     data class TestingDownload(
@@ -365,7 +392,13 @@ sealed interface SpeedTestUiState {
         val samples: List<SpeedSample>,
         val bytesTransferred: Long,
         val isWarmUp: Boolean,
-        val isSingleStreamPhase: Boolean = false
+        val isSingleStreamPhase: Boolean = false,
+        val streamThroughputMbps: List<Double> = emptyList(),
+        val loadedLatencySamples: List<LatencySample> = emptyList(),
+        val pingProbeSamples: List<LatencySample> = emptyList(),
+        val stability: ThroughputStability = ThroughputStability(),
+        val negotiatedProtocol: String? = null,
+        val remainingMillis: Long = 0L
     ) : SpeedTestUiState
 
     data class TestingUpload(
@@ -381,7 +414,14 @@ sealed interface SpeedTestUiState {
         val samples: List<SpeedSample>,
         val downloadSamples: List<SpeedSample> = emptyList(),
         val bytesTransferred: Long,
-        val isWarmUp: Boolean
+        val isWarmUp: Boolean,
+        val streamThroughputMbps: List<Double> = emptyList(),
+        val loadedLatencySamples: List<LatencySample> = emptyList(),
+        val downloadLoadedLatencySamples: List<LatencySample> = emptyList(),
+        val pingProbeSamples: List<LatencySample> = emptyList(),
+        val stability: ThroughputStability = ThroughputStability(),
+        val negotiatedProtocol: String? = null,
+        val remainingMillis: Long = 0L
     ) : SpeedTestUiState
 
     data class Completed(
@@ -390,7 +430,12 @@ sealed interface SpeedTestUiState {
         val record: SpeedTestRecord,
         val downloadSamples: List<SpeedSample>,
         val uploadSamples: List<SpeedSample>,
-        val savedToHistory: Boolean = true
+        val savedToHistory: Boolean = true,
+        val pingProbeSamples: List<LatencySample> = emptyList(),
+        val loadedDownloadLatencySamples: List<LatencySample> = emptyList(),
+        val loadedUploadLatencySamples: List<LatencySample> = emptyList(),
+        val downloadStability: ThroughputStability? = null,
+        val uploadStability: ThroughputStability? = null
     ) : SpeedTestUiState
 
     data class InterruptedOrError(

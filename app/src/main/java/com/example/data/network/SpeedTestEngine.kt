@@ -4,9 +4,12 @@ import com.example.domain.math.SpeedMath
 import com.example.domain.model.EdgeMetadata
 import com.example.domain.model.HardwareTuningProfile
 import com.example.domain.model.HttpProtocolPreference
+import com.example.domain.model.LatencySample
+import com.example.domain.model.LatencySamplePhase
 import com.example.domain.model.MeasurementConfig
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedTestRecord
+import com.example.domain.model.ThroughputStability
 import com.example.domain.model.UserSettings
 import com.example.domain.security.CustomEndpointValidator
 import com.example.domain.security.EndpointValidationResult
@@ -40,6 +43,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
 import java.util.concurrent.atomic.AtomicReference
 
 @Serializable
@@ -65,7 +69,9 @@ data class PingProgressUpdate(
     val currentJitterMs: Double?,
     val minPingMs: Double? = null,
     val maxPingMs: Double? = null,
-    val packetLossPercent: Double = 0.0
+    val packetLossPercent: Double = 0.0,
+    val latestRttMs: Double? = null,
+    val probeSamples: List<LatencySample> = emptyList()
 )
 
 data class TransferProgressUpdate(
@@ -75,7 +81,11 @@ data class TransferProgressUpdate(
     val bytesTransferred: Long,
     val isWarmUp: Boolean,
     val protocol: String = Protocol.HTTP_2.toString(),
-    val loadedLatencyMs: Double? = null
+    val loadedLatencyMs: Double? = null,
+    val streamThroughputMbps: List<Double> = emptyList(),
+    val loadedLatencySamples: List<LatencySample> = emptyList(),
+    val stability: ThroughputStability = ThroughputStability(),
+    val remainingMillis: Long = 0L
 )
 
 data class TransferOutcome(
@@ -84,7 +94,9 @@ data class TransferOutcome(
     val samples: List<SpeedSample>,
     val negotiatedProtocol: String = Protocol.HTTP_2.toString(),
     val loadedLatencyMs: Double? = null,
-    val cappedByDataLimit: Boolean = false
+    val cappedByDataLimit: Boolean = false,
+    val loadedLatencySamples: List<LatencySample> = emptyList(),
+    val stability: ThroughputStability = ThroughputStability()
 )
 
 /**
@@ -277,11 +289,25 @@ class SpeedTestEngine(
             intervalMillis = 50L,
             adaptiveSampling = true
         )
+        val startNs = System.nanoTime()
+        val liveProbeSamples = mutableListOf<LatencySample>()
         return latencyTracker.measureLatency(
             endpoint = pingUrl,
             config = config
         ) { snapshot ->
             val stats = snapshot.stats
+            val latestRtt = (snapshot.latestProbe as? PingProbeResult.Success)?.rttMs
+            if (latestRtt != null && latestRtt.isFinite() && latestRtt >= 0.0) {
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                liveProbeSamples += LatencySample(
+                    elapsedMs = elapsedMs,
+                    rttMs = latestRtt,
+                    phase = LatencySamplePhase.IDLE_PING
+                )
+                if (liveProbeSamples.size > MAX_LATENCY_TIMELINE_SAMPLES) {
+                    liveProbeSamples.removeAt(0)
+                }
+            }
             onProgress(
                 PingProgressUpdate(
                     completedProbes = snapshot.completedProbes,
@@ -290,7 +316,9 @@ class SpeedTestEngine(
                     currentJitterMs = if (stats.receivedCount >= 2) stats.jitterMs else 0.0,
                     minPingMs = stats.minMs.takeIf { stats.receivedCount > 0 },
                     maxPingMs = stats.maxMs.takeIf { stats.receivedCount > 0 },
-                    packetLossPercent = stats.packetLossPercent
+                    packetLossPercent = stats.packetLossPercent,
+                    latestRttMs = latestRtt,
+                    probeSamples = liveProbeSamples.toList()
                 )
             )
         }
@@ -404,6 +432,7 @@ class SpeedTestEngine(
         val totalDurationMs = durationSeconds.coerceAtLeast(1) * 1_000L
         val effectiveCap = maxBytes?.takeIf { it > 0L }
         val totalBytes = AtomicLong(0L)
+        val streamBytes = AtomicLongArray(streamCount)
         val capReached = AtomicBoolean(false)
         val negotiatedProtocol = AtomicReference(
             if (protocolPreference == HttpProtocolPreference.FORCE_HTTP1_1) {
@@ -414,13 +443,15 @@ class SpeedTestEngine(
         )
         val latestLoadedLatency = AtomicReference<Double?>(null)
         val loadedSamples = Collections.synchronizedList(mutableListOf<Double>())
+        val loadedTimeline = Collections.synchronizedList(mutableListOf<LatencySample>())
         val snapshots = mutableListOf<Pair<Long, Long>>()
         val uiSamples = mutableListOf<SpeedSample>()
-        val startMs = System.currentTimeMillis()
-        val endMs = startMs + totalDurationMs
+        val startNs = System.nanoTime()
+
+        fun elapsedMillis(): Long = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
 
         fun withinBudget(): Boolean {
-            if (System.currentTimeMillis() >= endMs) return false
+            if (elapsedMillis() >= totalDurationMs) return false
             if (effectiveCap != null && totalBytes.get() >= effectiveCap) {
                 capReached.set(true)
                 return false
@@ -430,12 +461,14 @@ class SpeedTestEngine(
 
         coroutineScope {
             val tickerJob = launchSampler(
-                startMs = startMs,
+                startNs = startNs,
                 totalDurationMs = totalDurationMs,
                 warmUpMillis = warmUpMillis,
                 totalBytes = totalBytes,
+                streamBytes = streamBytes,
                 negotiatedProtocol = negotiatedProtocol,
                 latestLoadedLatency = latestLoadedLatency,
+                loadedTimeline = loadedTimeline,
                 snapshots = snapshots,
                 uiSamples = uiSamples,
                 shouldStop = { capReached.get() },
@@ -445,15 +478,18 @@ class SpeedTestEngine(
             val loadedPingJob = loadedPingUrl?.let { url ->
                 launchLoadedLatencyProbe(
                     pingUrl = url,
-                    endMs = endMs,
+                    startNs = startNs,
+                    totalDurationMs = totalDurationMs,
+                    phase = LatencySamplePhase.LOADED_DOWNLOAD,
                     shouldContinue = { withinBudget() },
                     loadedSamples = loadedSamples,
+                    loadedTimeline = loadedTimeline,
                     latestLoadedLatency = latestLoadedLatency
                 )
             }
 
             val scratchSize = hardwareTuningProfile.downloadScratchBytes.coerceIn(16 * 1024, 128 * 1024)
-            val workerJobs = (1..streamCount).map {
+            val workerJobs = (0 until streamCount).map { streamIdx ->
                 async {
                     val scratch = ByteArray(scratchSize)
                     while (isActive && withinBudget()) {
@@ -468,7 +504,9 @@ class SpeedTestEngine(
                                 while (isActive && withinBudget()) {
                                     val read = source.read(scratch)
                                     if (read == -1) break
-                                    val accumulated = totalBytes.addAndGet(read.toLong())
+                                    val readBytes = read.toLong()
+                                    streamBytes.addAndGet(streamIdx, readBytes)
+                                    val accumulated = totalBytes.addAndGet(readBytes)
                                     if (effectiveCap != null && accumulated >= effectiveCap) {
                                         capReached.set(true)
                                         break
@@ -490,7 +528,7 @@ class SpeedTestEngine(
             tickerJob.cancelAndJoin()
         }
 
-        val finalElapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        val finalElapsed = elapsedMillis().coerceAtLeast(1L)
         val finalBytes = totalBytes.get()
         if (finalBytes == 0L) {
             throw IOException("Download server returned 0 bytes")
@@ -502,6 +540,8 @@ class SpeedTestEngine(
         val finalLoadedLatency = synchronized(loadedSamples) {
             SpeedMath.calculateMedian(loadedSamples)
         } ?: latestLoadedLatency.get()
+        val finalTimeline = synchronized(loadedTimeline) { loadedTimeline.toList() }
+        val stability = SpeedMath.calculateThroughputStability(sampleList)
 
         TransferOutcome(
             steadyStateMbps = steadyMbps,
@@ -509,7 +549,9 @@ class SpeedTestEngine(
             samples = sampleList,
             negotiatedProtocol = negotiatedProtocol.get(),
             loadedLatencyMs = finalLoadedLatency,
-            cappedByDataLimit = capReached.get()
+            cappedByDataLimit = capReached.get(),
+            loadedLatencySamples = finalTimeline,
+            stability = stability
         )
     }
 
@@ -529,6 +571,7 @@ class SpeedTestEngine(
         val totalDurationMs = durationSeconds.coerceAtLeast(1) * 1_000L
         val effectiveCap = maxBytes?.takeIf { it > 0L }
         val totalBytes = AtomicLong(0L)
+        val streamBytes = AtomicLongArray(streamCount)
         val capReached = AtomicBoolean(false)
         val negotiatedProtocol = AtomicReference(
             if (protocolPreference == HttpProtocolPreference.FORCE_HTTP1_1) {
@@ -539,6 +582,7 @@ class SpeedTestEngine(
         )
         val latestLoadedLatency = AtomicReference<Double?>(null)
         val loadedSamples = Collections.synchronizedList(mutableListOf<Double>())
+        val loadedTimeline = Collections.synchronizedList(mutableListOf<LatencySample>())
         val snapshots = mutableListOf<Pair<Long, Long>>()
         val uiSamples = mutableListOf<SpeedSample>()
         val payloadPool = RotatingPayloadPool(
@@ -547,11 +591,12 @@ class SpeedTestEngine(
         )
         val targetChunkBytes = hardwareTuningProfile.uploadChunkBytes
         val writeSliceBytes = hardwareTuningProfile.uploadWriteSliceBytes
-        val startMs = System.currentTimeMillis()
-        val endMs = startMs + totalDurationMs
+        val startNs = System.nanoTime()
+
+        fun elapsedMillis(): Long = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
 
         fun withinBudget(): Boolean {
-            if (System.currentTimeMillis() >= endMs) return false
+            if (elapsedMillis() >= totalDurationMs) return false
             if (effectiveCap != null && totalBytes.get() >= effectiveCap) {
                 capReached.set(true)
                 return false
@@ -561,12 +606,14 @@ class SpeedTestEngine(
 
         coroutineScope {
             val tickerJob = launchSampler(
-                startMs = startMs,
+                startNs = startNs,
                 totalDurationMs = totalDurationMs,
                 warmUpMillis = warmUpMillis,
                 totalBytes = totalBytes,
+                streamBytes = streamBytes,
                 negotiatedProtocol = negotiatedProtocol,
                 latestLoadedLatency = latestLoadedLatency,
+                loadedTimeline = loadedTimeline,
                 snapshots = snapshots,
                 uiSamples = uiSamples,
                 shouldStop = { capReached.get() },
@@ -576,9 +623,12 @@ class SpeedTestEngine(
             val loadedPingJob = loadedPingUrl?.let { url ->
                 launchLoadedLatencyProbe(
                     pingUrl = url,
-                    endMs = endMs,
+                    startNs = startNs,
+                    totalDurationMs = totalDurationMs,
+                    phase = LatencySamplePhase.LOADED_UPLOAD,
                     shouldContinue = { withinBudget() },
                     loadedSamples = loadedSamples,
+                    loadedTimeline = loadedTimeline,
                     latestLoadedLatency = latestLoadedLatency
                 )
             }
@@ -598,7 +648,8 @@ class SpeedTestEngine(
                             bytesCounter = totalBytes,
                             isActive = { isActive && withinBudget() },
                             streamIndex = streamIdx,
-                            writeSliceBytes = writeSliceBytes
+                            writeSliceBytes = writeSliceBytes,
+                            perStreamBytesCounter = streamBytes
                         )
                         val request = Request.Builder()
                             .url(appendCacheBuster(uploadUrl))
@@ -631,7 +682,7 @@ class SpeedTestEngine(
             tickerJob.cancelAndJoin()
         }
 
-        val finalElapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        val finalElapsed = elapsedMillis().coerceAtLeast(1L)
         val finalBytes = totalBytes.get()
         if (finalBytes == 0L) {
             throw IOException("Upload endpoint accepted 0 bytes")
@@ -643,6 +694,8 @@ class SpeedTestEngine(
         val finalLoadedLatency = synchronized(loadedSamples) {
             SpeedMath.calculateMedian(loadedSamples)
         } ?: latestLoadedLatency.get()
+        val finalTimeline = synchronized(loadedTimeline) { loadedTimeline.toList() }
+        val stability = SpeedMath.calculateThroughputStability(sampleList)
 
         TransferOutcome(
             steadyStateMbps = steadyMbps,
@@ -650,7 +703,9 @@ class SpeedTestEngine(
             samples = sampleList,
             negotiatedProtocol = negotiatedProtocol.get(),
             loadedLatencyMs = finalLoadedLatency,
-            cappedByDataLimit = capReached.get()
+            cappedByDataLimit = capReached.get(),
+            loadedLatencySamples = finalTimeline,
+            stability = stability
         )
     }
 
@@ -715,19 +770,33 @@ class SpeedTestEngine(
      */
     private fun CoroutineScope.launchLoadedLatencyProbe(
         pingUrl: String,
-        endMs: Long,
+        startNs: Long,
+        totalDurationMs: Long,
+        phase: LatencySamplePhase,
         shouldContinue: () -> Boolean,
         loadedSamples: MutableList<Double>,
+        loadedTimeline: MutableList<LatencySample>,
         latestLoadedLatency: AtomicReference<Double?>
     ): Job = launch(Dispatchers.IO) {
         val window = latencyTracker.createRollingWindow()
         delay(350L)
-        while (isActive && System.currentTimeMillis() < endMs && shouldContinue()) {
+        while (isActive && ((System.nanoTime() - startNs) / 1_000_000L) < totalDurationMs && shouldContinue()) {
             when (val probe = latencyTracker.probeOnce(pingUrl)) {
                 is PingProbeResult.Success -> {
                     if (probe.rttMs.isFinite() && probe.rttMs >= 0.0) {
                         window.recordSuccess(probe.rttMs)
                         loadedSamples.add(probe.rttMs)
+                        val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                        synchronized(loadedTimeline) {
+                            loadedTimeline += LatencySample(
+                                elapsedMs = elapsedMs,
+                                rttMs = probe.rttMs,
+                                phase = phase
+                            )
+                            if (loadedTimeline.size > MAX_LATENCY_TIMELINE_SAMPLES) {
+                                loadedTimeline.removeAt(0)
+                            }
+                        }
                         latestLoadedLatency.set(window.snapshotStats().medianMs)
                     }
                 }
@@ -738,30 +807,47 @@ class SpeedTestEngine(
     }
 
     private fun CoroutineScope.launchSampler(
-        startMs: Long,
+        startNs: Long,
         totalDurationMs: Long,
         warmUpMillis: Long,
         totalBytes: AtomicLong,
+        streamBytes: AtomicLongArray,
         negotiatedProtocol: AtomicReference<String>,
         latestLoadedLatency: AtomicReference<Double?>,
+        loadedTimeline: MutableList<LatencySample>,
         snapshots: MutableList<Pair<Long, Long>>,
         uiSamples: MutableList<SpeedSample>,
         shouldStop: () -> Boolean,
         onProgress: (TransferProgressUpdate) -> Unit
     ): Job = launch(Dispatchers.Default) {
+        val streamCount = streamBytes.length()
+        val streamSnapshots = mutableListOf<Pair<Long, LongArray>>()
         snapshots += (0L to 0L)
+        streamSnapshots += (0L to LongArray(streamCount))
+
         while (isActive && !shouldStop()) {
             delay(100L)
-            val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            val elapsed = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
             val currentBytes = totalBytes.get()
+            val perStreamNow = LongArray(streamCount) { idx -> streamBytes.get(idx) }
+
             snapshots += (elapsed to currentBytes)
+            streamSnapshots += (elapsed to perStreamNow)
+            if (streamSnapshots.size > 16) {
+                streamSnapshots.removeAt(0)
+            }
+
             val liveMbps = SpeedMath.calculateWindowMbps(snapshots, windowMillis = 600L)
+            val perStreamMbps = SpeedMath.calculatePerStreamWindowMbps(streamSnapshots, windowMillis = 600L)
             val isWarmUp = elapsed < warmUpMillis
             uiSamples += SpeedSample(elapsedMs = elapsed, mbps = liveMbps, isWarmUp = isWarmUp)
             if (uiSamples.size > 200) {
                 uiSamples.removeAt(0)
             }
+            val stability = SpeedMath.calculateThroughputStability(uiSamples)
+            val timelineSnapshot = synchronized(loadedTimeline) { loadedTimeline.toList() }
             val progress = (elapsed.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+            val remainingMs = (totalDurationMs - elapsed).coerceAtLeast(0L)
             onProgress(
                 TransferProgressUpdate(
                     progress = progress,
@@ -770,7 +856,11 @@ class SpeedTestEngine(
                     bytesTransferred = currentBytes,
                     isWarmUp = isWarmUp,
                     protocol = negotiatedProtocol.get(),
-                    loadedLatencyMs = latestLoadedLatency.get()
+                    loadedLatencyMs = latestLoadedLatency.get(),
+                    streamThroughputMbps = perStreamMbps,
+                    loadedLatencySamples = timelineSnapshot,
+                    stability = stability,
+                    remainingMillis = remainingMs
                 )
             )
             if (elapsed >= totalDurationMs || shouldStop()) break
@@ -809,6 +899,7 @@ class SpeedTestEngine(
         const val MAX_PARALLEL_STREAMS = MeasurementConfig.MAX_PARALLEL_STREAMS
         const val DEFAULT_DURATION_SECONDS = MeasurementConfig.DEFAULT_DURATION_SECONDS
         const val DEFAULT_WARMUP_MS = MeasurementConfig.DEFAULT_WARMUP_MS
+        const val MAX_LATENCY_TIMELINE_SAMPLES = 64
 
         fun appendCacheBuster(url: String): String {
             val separator = if ('?' in url) '&' else '?'

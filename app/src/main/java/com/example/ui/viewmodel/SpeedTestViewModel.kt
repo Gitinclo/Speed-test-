@@ -18,6 +18,7 @@ import com.example.domain.model.EdgeMetadata
 import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.LastSessionSummary
 import com.example.domain.model.LastSessionSummaryCalculator
+import com.example.domain.model.LatencySample
 import com.example.domain.model.NetworkEnvironment
 import com.example.domain.model.NetworkTransport
 import com.example.domain.model.ServerRegion
@@ -285,10 +286,12 @@ class SpeedTestViewModel(
                         currentPingMs = null,
                         currentJitterMs = null
                     )
+                    var latestPingSamples: List<LatencySample> = emptyList()
                     val latencyReport = engine.measureLatencyReport(
                         pingUrl = endpoints.pingUrl,
                         probeCount = pingProbes
                     ) { update ->
+                        latestPingSamples = update.probeSamples
                         _uiState.value = SpeedTestUiState.TestingPing(
                             networkEnv = initialEnv,
                             edgeMetadata = meta,
@@ -296,7 +299,9 @@ class SpeedTestViewModel(
                             completedProbes = update.completedProbes,
                             totalProbes = update.totalProbes,
                             currentPingMs = update.currentPingMs,
-                            currentJitterMs = update.currentJitterMs
+                            currentJitterMs = update.currentJitterMs,
+                            probeSamples = update.probeSamples,
+                            packetLossPercent = update.packetLossPercent
                         )
                     }
                     val pingMs = latencyReport.stats.pingMs
@@ -316,7 +321,9 @@ class SpeedTestViewModel(
                         samples = emptyList(),
                         bytesTransferred = 0L,
                         isWarmUp = true,
-                        isSingleStreamPhase = false
+                        isSingleStreamPhase = false,
+                        pingProbeSamples = latestPingSamples,
+                        remainingMillis = activeSettings.testDurationSeconds * 1_000L
                     )
                     val downloadOutcome = engine.measureDownload(
                         downloadUrl = endpoints.downloadUrl,
@@ -339,7 +346,13 @@ class SpeedTestViewModel(
                             samples = update.samples,
                             bytesTransferred = update.bytesTransferred,
                             isWarmUp = update.isWarmUp,
-                            isSingleStreamPhase = false
+                            isSingleStreamPhase = false,
+                            streamThroughputMbps = update.streamThroughputMbps,
+                            loadedLatencySamples = update.loadedLatencySamples,
+                            pingProbeSamples = latestPingSamples,
+                            stability = update.stability,
+                            negotiatedProtocol = update.protocol,
+                            remainingMillis = update.remainingMillis
                         )
                     }
 
@@ -372,7 +385,13 @@ class SpeedTestViewModel(
                                     samples = downloadOutcome.samples,
                                     bytesTransferred = downloadOutcome.totalBytes + update.bytesTransferred,
                                     isWarmUp = update.isWarmUp,
-                                    isSingleStreamPhase = true
+                                    isSingleStreamPhase = true,
+                                    streamThroughputMbps = update.streamThroughputMbps,
+                                    loadedLatencySamples = downloadOutcome.loadedLatencySamples,
+                                    pingProbeSamples = latestPingSamples,
+                                    stability = update.stability,
+                                    negotiatedProtocol = update.protocol,
+                                    remainingMillis = update.remainingMillis
                                 )
                             }
                         }.getOrNull()
@@ -399,7 +418,11 @@ class SpeedTestViewModel(
                         samples = emptyList(),
                         downloadSamples = downloadOutcome.samples,
                         bytesTransferred = 0L,
-                        isWarmUp = true
+                        isWarmUp = true,
+                        downloadLoadedLatencySamples = downloadOutcome.loadedLatencySamples,
+                        pingProbeSamples = latestPingSamples,
+                        negotiatedProtocol = downloadOutcome.negotiatedProtocol,
+                        remainingMillis = activeSettings.testDurationSeconds * 1_000L
                     )
                     val uploadOutcome = engine.measureUpload(
                         uploadUrl = endpoints.uploadUrl,
@@ -424,7 +447,14 @@ class SpeedTestViewModel(
                             samples = update.samples,
                             downloadSamples = downloadOutcome.samples,
                             bytesTransferred = update.bytesTransferred,
-                            isWarmUp = update.isWarmUp
+                            isWarmUp = update.isWarmUp,
+                            streamThroughputMbps = update.streamThroughputMbps,
+                            loadedLatencySamples = update.loadedLatencySamples,
+                            downloadLoadedLatencySamples = downloadOutcome.loadedLatencySamples,
+                            pingProbeSamples = latestPingSamples,
+                            stability = update.stability,
+                            negotiatedProtocol = update.protocol,
+                            remainingMillis = update.remainingMillis
                         )
                     }
 
@@ -501,7 +531,12 @@ class SpeedTestViewModel(
                         record = savedRecord,
                         downloadSamples = downloadOutcome.samples,
                         uploadSamples = uploadOutcome.samples,
-                        savedToHistory = activeSettings.saveHistoryEnabled
+                        savedToHistory = activeSettings.saveHistoryEnabled,
+                        pingProbeSamples = latestPingSamples,
+                        loadedDownloadLatencySamples = downloadOutcome.loadedLatencySamples,
+                        loadedUploadLatencySamples = uploadOutcome.loadedLatencySamples,
+                        downloadStability = downloadOutcome.stability,
+                        uploadStability = uploadOutcome.stability
                     )
                 }
 

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,8 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.math.SpeedMath
+import com.example.domain.model.LatencySample
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedUnit
+import com.example.ui.theme.AmberPulse
 import com.example.ui.theme.CardElevated
 import com.example.ui.theme.CardSubtle
 import com.example.ui.theme.ElectricCyan
@@ -85,11 +90,15 @@ enum class ChartActiveSeries {
     UPLOAD
 }
 
+enum class TelemetryChartMode {
+    THROUGHPUT,
+    LATENCY_BLOAT
+}
+
 /**
- * Recharts / D3-style real-time dual-series Compose line chart tracking Download (Cyan) and
- * Upload (Emerald) throughput over elapsed session seconds with monotone cubic interpolation,
- * Cartesian gridlines, dynamic Y/X axis scales, TCP warm-up zone indicator, pulsing active
- * head marker, and interactive touch/drag crosshair tooltips.
+ * Dual-mode real-time telemetry Compose chart supporting:
+ * 1) Throughput mode: Download (Cyan) & Upload (Emerald) monotone cubic curves with warm-up zone.
+ * 2) Latency & Bloat mode: Idle ping baseline + live loaded Download/Upload RTT oscilloscope.
  */
 @Composable
 fun RealtimeBandwidthChart(
@@ -99,6 +108,11 @@ fun RealtimeBandwidthChart(
     unit: SpeedUnit,
     activeSeries: ChartActiveSeries,
     warmUpMillis: Long = 1_500L,
+    idlePingMs: Double? = null,
+    pingProbeSamples: List<LatencySample> = emptyList(),
+    loadedDownloadLatencySamples: List<LatencySample> = emptyList(),
+    loadedUploadLatencySamples: List<LatencySample> = emptyList(),
+    initialMode: TelemetryChartMode = TelemetryChartMode.THROUGHPUT,
     modifier: Modifier = Modifier
 ) {
     val unitStr = when (unit) {
@@ -108,11 +122,13 @@ fun RealtimeBandwidthChart(
     }
     val chartCd = stringResource(R.string.cd_realtime_bandwidth_chart)
 
+    var chartMode by remember(initialMode) { mutableStateOf(initialMode) }
+
     // Interactive scrubber position in [0f, 1f] of the plotted X axis (null = live/unscrubbed)
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
 
-    // Clear manual scrubber when a fresh active test begins
-    LaunchedEffect(activeSeries, downloadSamples.size == 0 && uploadSamples.size == 0) {
+    // Clear manual scrubber when switching mode or starting a fresh test
+    LaunchedEffect(activeSeries, chartMode, downloadSamples.isEmpty() && uploadSamples.isEmpty()) {
         if (downloadSamples.isEmpty() && uploadSamples.isEmpty()) {
             scrubFraction = null
         }
@@ -223,38 +239,92 @@ fun RealtimeBandwidthChart(
                 stateDescription = stateSummary
             }
     ) {
-        // Header row: title + Download / Upload live legend badges
+        // Header row: title + mode-specific live legend badges
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = stringResource(R.string.chart_live_title),
+                text = if (chartMode == TelemetryChartMode.THROUGHPUT) {
+                    stringResource(R.string.chart_live_title)
+                } else {
+                    stringResource(R.string.chart_latency_title)
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = SlateMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SeriesLegendPill(
-                    label = stringResource(R.string.chart_legend_down),
-                    value = if (scrubElapsedMs != null) scrubbedDown else (latestDown ?: peakDown),
-                    unitStr = unitStr,
-                    color = ElectricCyan,
-                    active = activeSeries == ChartActiveSeries.DOWNLOAD
-                )
-                SeriesLegendPill(
-                    label = stringResource(R.string.chart_legend_up),
-                    value = if (scrubElapsedMs != null) scrubbedUp else (latestUp ?: peakUp),
-                    unitStr = unitStr,
-                    color = SignalEmerald,
-                    active = activeSeries == ChartActiveSeries.UPLOAD
-                )
+            if (chartMode == TelemetryChartMode.THROUGHPUT) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SeriesLegendPill(
+                        label = stringResource(R.string.chart_legend_down),
+                        value = if (scrubElapsedMs != null) scrubbedDown else (latestDown ?: peakDown),
+                        unitStr = unitStr,
+                        color = ElectricCyan,
+                        active = activeSeries == ChartActiveSeries.DOWNLOAD
+                    )
+                    SeriesLegendPill(
+                        label = stringResource(R.string.chart_legend_up),
+                        value = if (scrubElapsedMs != null) scrubbedUp else (latestUp ?: peakUp),
+                        unitStr = unitStr,
+                        color = SignalEmerald,
+                        active = activeSeries == ChartActiveSeries.UPLOAD
+                    )
+                }
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SeriesLegendPill(
+                        label = stringResource(R.string.chart_legend_idle_ping),
+                        value = idlePingMs,
+                        unitStr = stringResource(R.string.unit_ms),
+                        color = AmberPulse,
+                        active = false
+                    )
+                    SeriesLegendPill(
+                        label = stringResource(R.string.chart_legend_loaded_down),
+                        value = loadedDownloadLatencySamples.lastOrNull()?.rttMs,
+                        unitStr = stringResource(R.string.unit_ms),
+                        color = ElectricCyan,
+                        active = activeSeries == ChartActiveSeries.DOWNLOAD
+                    )
+                }
             }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Dual-mode segmented switcher (Throughput vs. Latency & Bloat)
+        ChartModeSegmentedBar(
+            selectedMode = chartMode,
+            onSelectMode = { next ->
+                chartMode = next
+                scrubFraction = null
+            }
+        )
+
+        if (chartMode == TelemetryChartMode.LATENCY_BLOAT) {
+            Spacer(modifier = Modifier.height(8.dp))
+            LatencyOscilloscopePlot(
+                idlePingMs = idlePingMs,
+                pingProbeSamples = pingProbeSamples,
+                loadedDownloadSamples = loadedDownloadLatencySamples,
+                loadedUploadSamples = loadedUploadLatencySamples,
+                durationSeconds = durationSeconds,
+                activeSeries = activeSeries,
+                scrubFraction = scrubFraction,
+                onScrubChange = { scrubFraction = it },
+                pulseRadiusScale = pulseRadiusScale,
+                pulseAlpha = pulseAlpha
+            )
+            return@Column
         }
 
         // Interactive crosshair tooltip strip (visible while inspecting a point)
@@ -503,6 +573,80 @@ fun RealtimeBandwidthChart(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ChartModeSegmentedBar(
+    selectedMode: TelemetryChartMode,
+    onSelectMode: (TelemetryChartMode) -> Unit
+) {
+    val throughputCd = stringResource(R.string.cd_chart_mode_throughput)
+    val latencyCd = stringResource(R.string.cd_chart_mode_latency)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(ObsidianBg.copy(alpha = 0.72f))
+            .border(1.dp, GraphiteBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+            .padding(3.dp)
+    ) {
+        ChartModeSegmentPill(
+            label = stringResource(R.string.chart_mode_throughput),
+            selected = selectedMode == TelemetryChartMode.THROUGHPUT,
+            accent = ElectricCyan,
+            cd = throughputCd,
+            tag = "chart_mode_throughput_tab",
+            onClick = { onSelectMode(TelemetryChartMode.THROUGHPUT) },
+            modifier = Modifier.weight(1f)
+        )
+        ChartModeSegmentPill(
+            label = stringResource(R.string.chart_mode_latency),
+            selected = selectedMode == TelemetryChartMode.LATENCY_BLOAT,
+            accent = AmberPulse,
+            cd = latencyCd,
+            tag = "chart_mode_latency_tab",
+            onClick = { onSelectMode(TelemetryChartMode.LATENCY_BLOAT) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ChartModeSegmentPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    cd: String,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+            .border(
+                width = 1.dp,
+                color = if (selected) accent.copy(alpha = 0.45f) else Color.Transparent,
+                shape = RoundedCornerShape(9.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag(tag)
+            .semantics { contentDescription = cd }
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) accent else SlateMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

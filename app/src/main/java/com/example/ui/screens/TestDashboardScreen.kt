@@ -49,7 +49,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,7 +59,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -72,6 +76,7 @@ import com.example.domain.math.SpeedMath
 import com.example.domain.model.BufferbloatGrade
 import com.example.domain.model.HttpProtocolPreference
 import com.example.domain.model.LastSessionSummary
+import com.example.domain.model.LatencySample
 import com.example.domain.model.ServerRegion
 import com.example.domain.model.SpeedSample
 import com.example.domain.model.SpeedTestRecord
@@ -87,6 +92,7 @@ import com.example.ui.components.ChartActiveSeries
 import com.example.ui.components.ContextualUpgradeBanner
 import com.example.ui.components.DecisionVerdictCard
 import com.example.ui.components.LastSessionSummaryWidget
+import com.example.ui.components.LiveTelemetryCockpitStrip
 import com.example.ui.components.MeasurementTruthCard
 import com.example.ui.components.MetricTriadRow
 import com.example.ui.components.NetworkContextCard
@@ -144,11 +150,13 @@ fun TestDashboardScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var showQuickSettingsDialog by remember { mutableStateOf(false) }
     var showLocationRationaleDialog by remember { mutableStateOf(false) }
     var shareTargetRecord by remember { mutableStateOf<SpeedTestRecord?>(null) }
     var dismissedUpgradeBanner by remember { mutableStateOf(false) }
+    var previousLifecycleStep by remember { mutableIntStateOf(-1) }
 
     val shareableRecord: SpeedTestRecord? = when (uiState) {
         is SpeedTestUiState.Completed -> uiState.record
@@ -330,6 +338,40 @@ fun TestDashboardScreen(
         else -> false
     }
 
+    val pingProbeSamples: List<LatencySample> = when (uiState) {
+        is SpeedTestUiState.TestingPing -> uiState.probeSamples
+        is SpeedTestUiState.TestingDownload -> uiState.pingProbeSamples
+        is SpeedTestUiState.TestingUpload -> uiState.pingProbeSamples
+        is SpeedTestUiState.Completed -> uiState.pingProbeSamples
+        else -> emptyList()
+    }
+    val loadedDownLatencySamples: List<LatencySample> = when (uiState) {
+        is SpeedTestUiState.TestingDownload -> uiState.loadedLatencySamples
+        is SpeedTestUiState.TestingUpload -> uiState.downloadLoadedLatencySamples
+        is SpeedTestUiState.Completed -> uiState.loadedDownloadLatencySamples
+        else -> emptyList()
+    }
+    val loadedUpLatencySamples: List<LatencySample> = when (uiState) {
+        is SpeedTestUiState.TestingUpload -> uiState.loadedLatencySamples
+        is SpeedTestUiState.Completed -> uiState.loadedUploadLatencySamples
+        else -> emptyList()
+    }
+    val activeLoadedDeltaMs: Double? = when (uiState) {
+        is SpeedTestUiState.TestingDownload -> uiState.loadedPingMs?.let { (it - uiState.pingMs).coerceAtLeast(0.0) }
+        is SpeedTestUiState.TestingUpload -> uiState.loadedPingMs?.let { (it - uiState.pingMs).coerceAtLeast(0.0) }
+        else -> null
+    }
+
+    LaunchedEffect(lifecycleStep) {
+        if (previousLifecycleStep != -1 && lifecycleStep != previousLifecycleStep) {
+            when (lifecycleStep) {
+                1, 2, 3 -> haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                4 -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
+        previousLifecycleStep = lifecycleStep
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -374,8 +416,22 @@ fun TestDashboardScreen(
                         accentColor = accent,
                         isActive = uiState.isRunning,
                         isWarmUp = isWarmUp,
-                        peakSpeedMbps = peakGaugeSpeedMbps
+                        peakSpeedMbps = peakGaugeSpeedMbps,
+                        loadedLatencyDeltaMs = activeLoadedDeltaMs
                     )
+                    AnimatedVisibility(
+                        visible = uiState.isRunning,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        Column(modifier = Modifier.widthIn(max = 460.dp)) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LiveTelemetryCockpitStrip(
+                                uiState = uiState,
+                                configuredStreams = settings.parallelStreams
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(14.dp))
                     RealtimeBandwidthChart(
                         downloadSamples = downloadChartSamples,
@@ -384,13 +440,23 @@ fun TestDashboardScreen(
                         unit = settings.speedUnit,
                         activeSeries = activeChartSeries,
                         warmUpMillis = settings.testMode.warmUpMillis,
+                        idlePingMs = pingDisplay,
+                        pingProbeSamples = pingProbeSamples,
+                        loadedDownloadLatencySamples = loadedDownLatencySamples,
+                        loadedUploadLatencySamples = loadedUpLatencySamples,
                         modifier = Modifier.widthIn(max = 460.dp)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     PrimaryTestActionButton(
                         uiState = uiState,
-                        onStartClick = onStartClick,
-                        onAbortClick = onAbortClick,
+                        onStartClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onStartClick()
+                        },
+                        onAbortClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onAbortClick()
+                        },
                         modifier = Modifier.widthIn(max = 420.dp)
                     )
                     if (shareableRecord != null && !uiState.isRunning) {
@@ -579,8 +645,22 @@ fun TestDashboardScreen(
                             accentColor = accent,
                             isActive = uiState.isRunning,
                             isWarmUp = isWarmUp,
-                            peakSpeedMbps = peakGaugeSpeedMbps
+                            peakSpeedMbps = peakGaugeSpeedMbps,
+                            loadedLatencyDeltaMs = activeLoadedDeltaMs
                         )
+                        AnimatedVisibility(
+                            visible = uiState.isRunning,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            Column {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                LiveTelemetryCockpitStrip(
+                                    uiState = uiState,
+                                    configuredStreams = settings.parallelStreams
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
                         val effectiveLastSessionCompact = remember(lastSessionSummary, recentRecords) {
                             if (lastSessionSummary.latestRecord != null) {
@@ -589,20 +669,26 @@ fun TestDashboardScreen(
                                 lastSessionSummary.copy(latestRecord = recentRecords.firstOrNull())
                             }
                         }
-                        LastSessionSummaryWidget(
-                            summary = effectiveLastSessionCompact,
-                            speedUnit = settings.speedUnit,
-                            onOpenHistory = onOpenHistory,
-                            onRunHealthCheck = onRunHealthCheck
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        if (!uiState.isRunning) {
+                            LastSessionSummaryWidget(
+                                summary = effectiveLastSessionCompact,
+                                speedUnit = settings.speedUnit,
+                                onOpenHistory = onOpenHistory,
+                                onRunHealthCheck = onRunHealthCheck
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
                         RealtimeBandwidthChart(
                             downloadSamples = downloadChartSamples,
                             uploadSamples = uploadChartSamples,
                             durationSeconds = settings.testDurationSeconds,
                             unit = settings.speedUnit,
                             activeSeries = activeChartSeries,
-                            warmUpMillis = settings.testMode.warmUpMillis
+                            warmUpMillis = settings.testMode.warmUpMillis,
+                            idlePingMs = pingDisplay,
+                            pingProbeSamples = pingProbeSamples,
+                            loadedDownloadLatencySamples = loadedDownLatencySamples,
+                            loadedUploadLatencySamples = loadedUpLatencySamples
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         MetricTriadRow(
@@ -666,9 +752,24 @@ fun TestDashboardScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                         PrimaryTestActionButton(
                             uiState = uiState,
-                            onStartClick = onStartClick,
-                            onAbortClick = onAbortClick
+                            onStartClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onStartClick()
+                            },
+                            onAbortClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onAbortClick()
+                            }
                         )
+                        if (uiState.isRunning) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LastSessionSummaryWidget(
+                                summary = effectiveLastSessionCompact,
+                                speedUnit = settings.speedUnit,
+                                onOpenHistory = onOpenHistory,
+                                onRunHealthCheck = onRunHealthCheck
+                            )
+                        }
                         if (shareableRecord != null && !uiState.isRunning) {
                             Spacer(modifier = Modifier.height(10.dp))
                             ShareSummaryActionButton(

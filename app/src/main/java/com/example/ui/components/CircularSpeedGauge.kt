@@ -63,6 +63,8 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.PulseNetTheme
+import com.example.ui.theme.SignalCoral
+import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SlateDim
 import com.example.ui.theme.SlateMuted
 import java.util.Locale
@@ -105,6 +107,7 @@ fun CircularSpeedGauge(
     isActive: Boolean,
     isWarmUp: Boolean = false,
     peakSpeedMbps: Double? = null,
+    loadedLatencyDeltaMs: Double? = null,
     modifier: Modifier = Modifier
 ) {
     val safeSpeedMbps = displaySpeedMbps.coerceAtLeast(0.0)
@@ -503,6 +506,21 @@ fun CircularSpeedGauge(
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateDim
                 )
+                if (loadedLatencyDeltaMs != null && loadedLatencyDeltaMs.isFinite()) {
+                    val deltaColor = when {
+                        loadedLatencyDeltaMs < 30.0 -> SignalEmerald
+                        loadedLatencyDeltaMs < 80.0 -> AmberPulse
+                        else -> SignalCoral
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.gauge_loaded_delta_fmt, loadedLatencyDeltaMs.coerceAtLeast(0.0)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = deltaColor,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("gauge_loaded_delta_label")
+                    )
+                }
             }
         }
     }

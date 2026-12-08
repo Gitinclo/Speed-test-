@@ -6,6 +6,7 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.math.min
 
 /**
@@ -18,7 +19,8 @@ class UncompressibleUploadBody(
     private val bytesCounter: AtomicLong,
     private val isActive: () -> Boolean,
     private val streamIndex: Int = 0,
-    private val writeSliceBytes: Int = DEFAULT_CHUNK_WRITE_BYTES
+    private val writeSliceBytes: Int = DEFAULT_CHUNK_WRITE_BYTES,
+    private val perStreamBytesCounter: AtomicLongArray? = null
 ) : RequestBody() {
 
     constructor(
@@ -45,6 +47,9 @@ class UncompressibleUploadBody(
         var remaining = totalPayloadBytes
         var chunkIndex = 0
         val chunkLimit = writeSliceBytes.coerceIn(16 * 1024, payloadPool.slotSizeBytes)
+        val activeStreamCounter = perStreamBytesCounter?.takeIf {
+            streamIndex in 0 until it.length()
+        }
 
         while (remaining > 0L) {
             if (!isActive()) {
@@ -63,11 +68,14 @@ class UncompressibleUploadBody(
                 sink.flush()
                 val written = (slice + wrapSlice).toLong()
                 bytesCounter.addAndGet(written)
+                activeStreamCounter?.addAndGet(streamIndex, written)
                 remaining -= written
             } else {
                 sink.flush()
-                bytesCounter.addAndGet(slice.toLong())
-                remaining -= slice
+                val written = slice.toLong()
+                bytesCounter.addAndGet(written)
+                activeStreamCounter?.addAndGet(streamIndex, written)
+                remaining -= written
             }
             chunkIndex++
         }
